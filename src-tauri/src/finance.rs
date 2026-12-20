@@ -386,18 +386,6 @@ pub fn finance_csv_preview(path: String) -> AppResult<serde_json::Value> {
     Ok(json!({ "delimiter": (delim as char).to_string(), "headers": headers, "rows": rows }))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CsvMapping {
-    pub date_col: usize,
-    pub description_col: usize,
-    pub amount_col: Option<usize>,
-    pub debit_col: Option<usize>,
-    pub credit_col: Option<usize>,
-    pub default_expense_category: String,
-    pub default_income_category: String,
-}
-
 fn parse_amount(raw: &str) -> Option<i64> {
     let mut s: String = raw
         .chars()
@@ -430,9 +418,105 @@ fn parse_date(raw: &str) -> Option<NaiveDate> {
     None
 }
 
-#[tauri::command]
-pub fn finance_csv_import(db: State<'_, Db>, path: String, mapping: CsvMapping) -> AppResult<serde_json::Value> {
-    let text = read_text(&path)?;
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CsvMapping {
+    pub date_col: usize,
+    pub description_col: usize,
+    pub amount_col: Option<usize>,
+    pub debit_col: Option<usize>,
+    pub credit_col: Option<usize>,
+    /// Référence unique de l'opération (évite de fusionner deux achats identiques le même jour)
+    #[serde(default)]
+    pub reference_col: Option<usize>,
+    /// Catégorie / sous-catégorie proposées par la banque (classement automatique)
+    #[serde(default)]
+    pub category_col: Option<usize>,
+    #[serde(default)]
+    pub subcategory_col: Option<usize>,
+    /// Ignorer les virements internes entre vos propres comptes
+    #[serde(default = "yes")]
+    pub skip_internal: bool,
+    pub default_expense_category: String,
+    pub default_income_category: String,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn norm(s: &str) -> String {
+    s.to_lowercase()
+        .replace(['é', 'è', 'ê'], "e")
+        .replace(['à', 'â'], "a")
+        .replace('ô', "o")
+        .replace(['î', 'ï'], "i")
+        .replace(['û', 'ù'], "u")
+        .replace('ç', "c")
+}
+
+/// Abonnements reconnus dans le libellé (prioritaires sur la catégorie bancaire).
+const SUBSCRIPTIONS: &[&str] = &[
+    "spotify", "apple.com/bill", "itunes", "discord nitro", "netflix", "amazon prime", "disney", "deezer",
+    "youtube", "openai", "chatgpt", "anthropic", "ionos", "mullvad", "proton", "nordsec", "tutanot", "canal+",
+    "twitch", "xbox", "playstation", "nvidia", "telegram pr",
+];
+
+/// Classement d'une opération à partir du libellé et des catégories de la banque.
+fn classify(desc: &str, cat: &str, sub: &str, is_expense: bool, card_payment: bool, m: &CsvMapping) -> String {
+    let (d, c, s) = (norm(desc), norm(cat), norm(sub));
+    if !is_expense {
+        if card_payment || s.contains("rembourse") {
+            return "remboursement".into();
+        }
+        if s.contains("salaire") || c.contains("salaire") {
+            return "salaire".into();
+        }
+        return m.default_income_category.clone();
+    }
+    if SUBSCRIPTIONS.iter().any(|k| d.contains(k)) {
+        return "abonnements".into();
+    }
+    const GAMING: &[&str] = &["steam", "riotgam", "riot games", "instant gaming", "instant", "hellcase", "epic games", "zeusx", "g2a", "eneba"];
+    if GAMING.iter().any(|k| d.contains(k)) {
+        return "loisirs".into();
+    }
+    let rules: &[(&[&str], &str)] = &[
+        (&["restaurant", "restauration", "bar", "fast"], "restaurants"),
+        (&["supermarche", "hyper", "alimentation", "petit commercant", "boulangerie"], "alimentation"),
+        (&["taxi", "vtc", "train", "avion", "ferry", "transports", "carburant", "peage", "parking"], "transport"),
+        (&["frais bancaires", "banque", "assurance", "cotisation"], "banque"),
+        (&["retrait d'especes", "especes"], "especes"),
+        (&["logement", "loyer", "electricite", "internet", "telephon", "travaux"], "logement"),
+        (&["sante", "medical", "pharmacie", "consultation"], "sante"),
+        (&["abonnement"], "abonnements"),
+        (&["video, musique", "jeux", "cinema", "musee", "sport", "hotel", "livres", "loisirs", "vacances"], "loisirs"),
+        (&["high-tech", "electromenager", "vetements", "chaussures", "shopping", "achats"], "achats"),
+    ];
+    for (keys, target) in rules {
+        if keys.iter().any(|k| s.contains(k)) {
+            return (*target).into();
+        }
+    }
+    for (keys, target) in rules {
+        if keys.iter().any(|k| c.contains(k)) {
+            return (*target).into();
+        }
+    }
+    m.default_expense_category.clone()
+}
+
+#[derive(Serialize, Default, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportReport {
+    pub imported: usize,
+    pub duplicates: usize,
+    pub invalid: usize,
+    pub internal_skipped: usize,
+}
+
+pub fn import_csv(db: &Db, path: &str, mapping: &CsvMapping) -> AppResult<ImportReport> {
+    let text = read_text(path)?;
     let delim = detect_delimiter(&text);
     let mut rdr = csv::ReaderBuilder::new()
         .delimiter(delim)
@@ -441,49 +525,67 @@ pub fn finance_csv_import(db: State<'_, Db>, path: String, mapping: CsvMapping) 
         .from_reader(text.as_bytes());
     let mut conn = db.0.lock();
     let txn = conn.transaction()?;
-    let (mut imported, mut skipped, mut invalid) = (0, 0, 0);
+    let mut report = ImportReport::default();
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let now = Local::now().to_rfc3339();
     for rec in rdr.records() {
-        let rec = match rec {
-            Ok(r) => r,
-            Err(_) => {
-                invalid += 1;
-                continue;
-            }
+        let Ok(rec) = rec else {
+            report.invalid += 1;
+            continue;
         };
-        let get = |i: usize| rec.get(i).unwrap_or("").trim().to_string();
-        let Some(date) = parse_date(&get(mapping.date_col)) else {
-            invalid += 1;
+        let get = |i: Option<usize>| i.and_then(|i| rec.get(i)).unwrap_or("").trim().to_string();
+        let Some(date) = parse_date(&get(Some(mapping.date_col))) else {
+            report.invalid += 1;
             continue;
         };
         let amount = if let Some(c) = mapping.amount_col {
-            parse_amount(&get(c))
+            parse_amount(&get(Some(c)))
         } else {
-            let debit = mapping.debit_col.and_then(|c| parse_amount(&get(c))).unwrap_or(0).abs();
-            let credit = mapping.credit_col.and_then(|c| parse_amount(&get(c))).unwrap_or(0).abs();
+            let debit = parse_amount(&get(mapping.debit_col)).unwrap_or(0).abs();
+            let credit = parse_amount(&get(mapping.credit_col)).unwrap_or(0).abs();
             if debit == 0 && credit == 0 { None } else { Some(credit - debit) }
         };
         let Some(amount) = amount.filter(|a| *a != 0) else {
-            invalid += 1;
+            report.invalid += 1;
             continue;
         };
-        let desc = get(mapping.description_col);
-        let (kind, cat) = if amount < 0 {
-            ("expense", mapping.default_expense_category.as_str())
-        } else {
-            ("income", mapping.default_income_category.as_str())
-        };
+        let desc = get(Some(mapping.description_col));
+        let (cat, sub) = (get(mapping.category_col), get(mapping.subcategory_col));
+        let (ncat, nsub) = (norm(&cat), norm(&sub));
+        if mapping.skip_internal && (nsub.contains("virement interne") || ncat.contains("transaction exclue")) {
+            report.internal_skipped += 1;
+            continue;
+        }
+        let full_line = norm(&rec.iter().collect::<Vec<_>>().join(" "));
+        let card_payment = full_line.contains("carte bancaire") || full_line.contains(" cb*");
+        let kind = if amount < 0 { "expense" } else { "income" };
+        let category = classify(&desc, &cat, &sub, amount < 0, card_payment, mapping);
         let date_s = date.format("%Y-%m-%d").to_string();
-        let hash = format!("{}|{}|{}", date_s, amount, desc.to_lowercase());
-        let n = txn.execute(
+        // Identifiant stable : référence bancaire si disponible, + rang en cas d'opérations identiques.
+        let base = format!("{}|{}|{}|{}", date_s, amount, desc.to_lowercase(), get(mapping.reference_col));
+        let n = seen.entry(base.clone()).or_insert(0);
+        *n += 1;
+        let hash = format!("{base}|{n}");
+        let inserted = txn.execute(
             "INSERT OR IGNORE INTO transactions(id, kind, amount_cents, category, description, date, source, import_hash, created_at)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, 'csv', ?7, ?8)",
-            params![uuid::Uuid::new_v4().to_string(), kind, amount.abs(), cat, desc, date_s, hash, now],
+            params![uuid::Uuid::new_v4().to_string(), kind, amount.abs(), category, desc, date_s, hash, now],
         )?;
-        if n == 0 { skipped += 1 } else { imported += 1 }
+        if inserted == 0 { report.duplicates += 1 } else { report.imported += 1 }
     }
     txn.commit()?;
-    Ok(json!({ "imported": imported, "duplicates": skipped, "invalid": invalid }))
+    Ok(report)
+}
+
+#[tauri::command]
+pub fn finance_csv_import(db: State<'_, Db>, path: String, mapping: CsvMapping) -> AppResult<ImportReport> {
+    import_csv(&db, &path, &mapping)
+}
+
+/// Supprime toutes les transactions importées depuis des fichiers CSV.
+#[tauri::command]
+pub fn finance_delete_imported(db: State<'_, Db>) -> AppResult<usize> {
+    Ok(db.0.lock().execute("DELETE FROM transactions WHERE source = 'csv'", [])?)
 }
 
 #[cfg(test)]
@@ -496,6 +598,28 @@ mod tests {
         assert_eq!(parse_amount("12,5"), Some(1250));
         assert_eq!(parse_amount(""), None);
     }
+    /// Test sur un vrai relevé : PULSE_TEST_CSV=chemin cargo test -- --nocapture
+    #[test]
+    fn real_statement() {
+        let Ok(path) = std::env::var("PULSE_TEST_CSV") else { return };
+        let dir = std::env::temp_dir().join(format!("pulse-test-{}", uuid::Uuid::new_v4()));
+        let db = Db::open(&dir.join("t.db")).unwrap();
+        let m = CsvMapping {
+            date_col: 0, description_col: 1, amount_col: None, debit_col: Some(8), credit_col: Some(9),
+            reference_col: Some(3), category_col: Some(6), subcategory_col: Some(7), skip_internal: true,
+            default_expense_category: "autres".into(), default_income_category: "autres-revenus".into(),
+        };
+        let r1 = import_csv(&db, &path, &m).unwrap();
+        let r2 = import_csv(&db, &path, &m).unwrap();
+        println!("1er import : {r1:?}\n2e import : {r2:?}");
+        let conn = db.0.lock();
+        let mut st = conn.prepare("SELECT kind, category, COUNT(*), SUM(amount_cents) FROM transactions GROUP BY kind, category ORDER BY kind, 4 DESC").unwrap();
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))).unwrap();
+        for r in rows { let (k, c, n, s) = r.unwrap(); println!("{k:8} {c:16} {n:4} {:>10.2}", s as f64 / 100.0); }
+        assert_eq!(r2.imported, 0);
+        assert_eq!(r1.invalid, 0);
+    }
+
     #[test]
     fn months() {
         assert_eq!(month_shift(2026, 1, -1), (2025, 12));

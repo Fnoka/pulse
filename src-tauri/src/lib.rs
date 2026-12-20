@@ -168,6 +168,7 @@ pub fn run() {
             finance::finance_set_budget,
             finance::finance_csv_preview,
             finance::finance_csv_import,
+            finance::finance_delete_imported,
             agenda::agenda_list,
             agenda::agenda_upcoming,
             agenda::agenda_create,

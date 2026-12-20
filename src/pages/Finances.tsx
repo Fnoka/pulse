@@ -19,7 +19,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { AreaChart, Bars, Donut, Legend } from "../components/charts";
 import { KpiCard } from "../components/Kpi";
-import { Banner, CardTitle, Confirm, Empty, Glass, Modal, Seg, Tip } from "../components/ui";
+import { Banner, CardTitle, Confirm, Empty, Glass, Modal, Seg, Switch, Tip } from "../components/ui";
 import { notify, useAsync, useFinanceSummary } from "../hooks/data";
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, SAVING_CATEGORY, category } from "../lib/catalog";
 import { capitalize, cents, money, monthLabel, ym, ymd } from "../lib/format";
@@ -253,12 +253,45 @@ function BudgetModal({ open, onClose, current }: { open: boolean; onClose: () =>
 }
 
 /* ---------- Import CSV ---------- */
+type ColKey = "date" | "desc" | "amount" | "debit" | "credit" | "ref" | "cat" | "sub";
+interface CsvMap extends Record<ColKey, number> {
+  mode: "single" | "split";
+  skipInternal: boolean;
+}
+
+/** Devine les colonnes à partir des en-têtes (formats des banques françaises). */
+function guessColumns(headers: string[]): CsvMap {
+  const n = headers.map((h) => h.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim());
+  const find = (test: (h: string) => boolean) => n.findIndex(test);
+  const date = find((h) => /date/.test(h) && !/valeur/.test(h));
+  const desc = find((h) => /libelle|description|label|intitule|operation/.test(h) && !/date|type|pointage/.test(h));
+  const amount = find((h) => /^(montant|amount|somme)/.test(h) || (/montant/.test(h) && !/date/.test(h)));
+  const debit = find((h) => /debit/.test(h) && !/date/.test(h));
+  const credit = find((h) => /credit/.test(h) && !/date/.test(h));
+  const ref = find((h) => /^reference|^ref\b|numero d.operation/.test(h));
+  const sub = find((h) => /sous.?categorie/.test(h));
+  const cat = find((h) => /categorie/.test(h) && !/sous/.test(h));
+  return {
+    date: Math.max(0, date),
+    desc: Math.max(0, desc),
+    amount: Math.max(0, amount),
+    debit,
+    credit,
+    ref,
+    cat,
+    sub,
+    mode: debit >= 0 && credit >= 0 ? "split" : "single",
+    skipInternal: true,
+  };
+}
+
 function CsvModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const fail = useApp((s) => s.fail);
   const toast = useApp((s) => s.toast);
   const [path, setPath] = useState<string | null>(null);
   const [pv, setPv] = useState<{ headers: string[]; rows: string[][]; delimiter: string } | null>(null);
-  const [map, setMap] = useState({ date: 0, desc: 1, amount: 2, debit: -1, credit: -1, mode: "single" as "single" | "split" });
+  const [map, setMap] = useState<CsvMap>(guessColumns([]));
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open) {
       setPath(null);
@@ -272,44 +305,50 @@ function CsvModal({ open, onClose }: { open: boolean; onClose: () => void }) {
       const r = await invoke<{ headers: string[]; rows: string[][]; delimiter: string }>("finance_csv_preview", { path: p });
       setPath(p);
       setPv(r);
-      const find = (re: RegExp) => r.headers.findIndex((h) => re.test(h.toLowerCase()));
-      const d = find(/date/);
-      const l = find(/libell|descr|label|op[ée]ration|intitul/);
-      const a = find(/montant|amount|valeur/);
-      const de = find(/d[ée]bit/);
-      const cr = find(/cr[ée]dit/);
-      setMap({ date: Math.max(0, d), desc: Math.max(0, l), amount: Math.max(0, a), debit: de, credit: cr, mode: a < 0 && de >= 0 ? "split" : "single" });
+      setMap(guessColumns(r.headers));
     } catch (e) {
       fail(e);
     }
   };
+  const opt = (v: number) => (v >= 0 ? v : null);
   const run = async () => {
     if (!path) return;
+    setBusy(true);
     try {
-      const r = await invoke<{ imported: number; duplicates: number; invalid: number }>("finance_csv_import", {
+      const r = await invoke<{ imported: number; duplicates: number; invalid: number; internalSkipped: number }>("finance_csv_import", {
         path,
         mapping: {
           dateCol: map.date,
           descriptionCol: map.desc,
           amountCol: map.mode === "single" ? map.amount : null,
-          debitCol: map.mode === "split" && map.debit >= 0 ? map.debit : null,
-          creditCol: map.mode === "split" && map.credit >= 0 ? map.credit : null,
+          debitCol: map.mode === "split" ? opt(map.debit) : null,
+          creditCol: map.mode === "split" ? opt(map.credit) : null,
+          referenceCol: opt(map.ref),
+          categoryCol: opt(map.cat),
+          subcategoryCol: opt(map.sub),
+          skipInternal: map.skipInternal,
           defaultExpenseCategory: "autres",
           defaultIncomeCategory: "autres-revenus",
         },
       });
-      toast(`${r.imported} transaction(s) importée(s) · ${r.duplicates} doublon(s) ignoré(s) · ${r.invalid} ligne(s) invalide(s)`, "ok");
+      const parts = [`${r.imported} transaction(s) importée(s)`];
+      if (r.duplicates) parts.push(`${r.duplicates} déjà présente(s)`);
+      if (r.internalSkipped) parts.push(`${r.internalSkipped} virement(s) interne(s) ignoré(s)`);
+      if (r.invalid) parts.push(`${r.invalid} ligne(s) illisible(s)`);
+      toast(parts.join(" · "), r.imported === 0 && r.invalid > 0 ? "err" : "ok");
       notify("finance");
-      onClose();
+      if (r.imported > 0 || r.duplicates > 0) onClose();
     } catch (e) {
       fail(e);
+    } finally {
+      setBusy(false);
     }
   };
-  const Col = ({ label, k, optional }: { label: string; k: "date" | "desc" | "amount" | "debit" | "credit"; optional?: boolean }) => (
+  const Col = ({ label, k, optional }: { label: string; k: ColKey; optional?: boolean }) => (
     <label className="field">
       <span>{label}</span>
       <select className="input" value={map[k]} onChange={(e) => setMap({ ...map, [k]: Number(e.target.value) })}>
-        {optional && <option value={-1}>—</option>}
+        {optional && <option value={-1}>— Aucune —</option>}
         {pv?.headers.map((h, i) => (
           <option key={i} value={i}>
             {h || `Colonne ${i + 1}`}
@@ -318,12 +357,13 @@ function CsvModal({ open, onClose }: { open: boolean; onClose: () => void }) {
       </select>
     </label>
   );
+  const highlight = new Set([map.date, map.desc, ...(map.mode === "single" ? [map.amount] : [map.debit, map.credit])].filter((x) => x >= 0));
   return (
-    <Modal open={open} onClose={onClose} title="Importer un relevé CSV" width={720}>
+    <Modal open={open} onClose={onClose} title="Importer un relevé CSV" width={780}>
       {!isTauri && <Banner kind="warn">L'import de fichiers est disponible dans l'application de bureau.</Banner>}
       {!pv ? (
         <Empty icon={<FileUp size={20} />} title="Choisissez un export CSV de votre banque" action={<button className="btn primary" onClick={choose}>Parcourir…</button>}>
-          Formats français acceptés (séparateur « ; », dates JJ/MM/AAAA, montants « 1 234,56 »). Les doublons sont ignorés automatiquement. Les transactions importées arrivent dans « Autres » : vous pourrez les reclasser.
+          Formats français acceptés : séparateur « ; », dates JJ/MM/AAAA, montants « 1 234,56 », colonnes Débit / Crédit. Les catégories de votre banque sont reprises automatiquement et les opérations déjà importées sont ignorées.
         </Empty>
       ) : (
         <>
@@ -332,16 +372,33 @@ function CsvModal({ open, onClose }: { open: boolean; onClose: () => void }) {
             <Col label="Libellé" k="desc" />
             <div className="field">
               <span>Montants</span>
-              <Seg value={map.mode} onChange={(v) => setMap({ ...map, mode: v })} options={[{ value: "single", label: "Une colonne" }, { value: "split", label: "Débit / crédit" }]} />
+              <Seg value={map.mode} onChange={(v) => setMap({ ...map, mode: v })} options={[{ value: "single", label: "Une colonne" }, { value: "split", label: "Débit / Crédit" }]} />
             </div>
-            {map.mode === "single" ? <Col label="Montant (négatif = dépense)" k="amount" /> : (<><Col label="Débit" k="debit" optional /><Col label="Crédit" k="credit" optional /></>)}
+            {map.mode === "single" ? (
+              <Col label="Montant (négatif = dépense)" k="amount" />
+            ) : (
+              <>
+                <Col label="Débit" k="debit" optional />
+                <Col label="Crédit" k="credit" optional />
+              </>
+            )}
+            <Col label="Référence (facultatif)" k="ref" optional />
+            <Col label="Catégorie de la banque" k="cat" optional />
+            <Col label="Sous-catégorie" k="sub" optional />
+          </div>
+          <div className="row" style={{ justifyContent: "space-between", marginTop: "0.9rem" }}>
+            <div>
+              <div style={{ fontSize: "0.86rem", fontWeight: 550 }}>Ignorer les virements internes</div>
+              <div className="faint" style={{ fontSize: "0.75rem" }}>Mouvements entre vos propres comptes, marqués comme tels par la banque</div>
+            </div>
+            <Switch on={map.skipInternal} onChange={(v) => setMap({ ...map, skipInternal: v })} />
           </div>
           <div style={{ marginTop: "1rem", overflow: "auto", maxHeight: 220, border: "1px solid var(--line)", borderRadius: 12 }}>
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.78rem" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.76rem" }}>
               <thead>
                 <tr>
                   {pv.headers.map((h, i) => (
-                    <th key={i} style={{ textAlign: "left", padding: "6px 10px", borderBottom: "1px solid var(--line)", color: "var(--text-2)", fontWeight: 560, whiteSpace: "nowrap" }}>
+                    <th key={i} style={{ textAlign: "left", padding: "6px 10px", borderBottom: "1px solid var(--line)", color: highlight.has(i) ? "var(--accent)" : "var(--text-2)", fontWeight: 560, whiteSpace: "nowrap" }}>
                       {h}
                     </th>
                   ))}
@@ -351,7 +408,7 @@ function CsvModal({ open, onClose }: { open: boolean; onClose: () => void }) {
                 {pv.rows.map((r, i) => (
                   <tr key={i}>
                     {r.map((c, j) => (
-                      <td key={j} style={{ padding: "5px 10px", borderBottom: "1px solid var(--line)", whiteSpace: "nowrap" }}>
+                      <td key={j} style={{ padding: "5px 10px", borderBottom: "1px solid var(--line)", whiteSpace: "nowrap", opacity: highlight.has(j) ? 1 : 0.55 }}>
                         {c}
                       </td>
                     ))}
@@ -364,8 +421,8 @@ function CsvModal({ open, onClose }: { open: boolean; onClose: () => void }) {
             <button className="btn" onClick={choose}>
               Autre fichier
             </button>
-            <button className="btn primary" onClick={run}>
-              Importer
+            <button className="btn primary" onClick={run} disabled={busy}>
+              {busy ? "Import…" : "Importer"}
             </button>
           </div>
         </>

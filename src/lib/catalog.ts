@@ -12,6 +12,9 @@ import {
   PiggyBank,
   HeartPulse,
   Utensils,
+  Landmark,
+  Banknote,
+  Undo2,
   type LucideIcon,
 } from "lucide-react";
 
@@ -31,6 +34,8 @@ export const EXPENSE_CATEGORIES: Category[] = [
   { id: "achats", label: "Achats", color: "var(--cat-6)", icon: ShoppingBag },
   { id: "logement", label: "Logement", color: "var(--cat-1)", icon: Home },
   { id: "sante", label: "Santé", color: "var(--cat-8)", icon: HeartPulse },
+  { id: "banque", label: "Banque & frais", color: "var(--cat-other)", icon: Landmark },
+  { id: "especes", label: "Retraits d'espèces", color: "var(--cat-other)", icon: Banknote },
   { id: "autres", label: "Autres", color: "var(--cat-other)", icon: Ellipsis },
 ];
 
@@ -38,6 +43,7 @@ export const INCOME_CATEGORIES: Category[] = [
   { id: "salaire", label: "Salaire", color: "var(--cat-1)", icon: Briefcase },
   { id: "business", label: "Business", color: "var(--cat-2)", icon: TrendingUp },
   { id: "cadeau", label: "Cadeau", color: "var(--cat-3)", icon: Gift },
+  { id: "remboursement", label: "Remboursement", color: "var(--cat-4)", icon: Undo2 },
   { id: "autres-revenus", label: "Autres", color: "var(--cat-other)", icon: Ellipsis },
 ];
 

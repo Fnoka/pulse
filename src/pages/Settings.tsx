@@ -58,7 +58,7 @@ export default function Settings() {
   const [info, setInfo] = useState<Record<string, string> | null>(null);
   const [glass, setGlass] = useState(ui.glass);
   const [scale, setScale] = useState(ui.scale);
-  const [confirm, setConfirm] = useState<null | "shopify" | "finances" | "agenda" | "ui">(null);
+  const [confirm, setConfirm] = useState<null | "shopify" | "finances" | "imported" | "agenda" | "ui">(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 3 } }));
 
   useEffect(() => {
@@ -125,6 +125,10 @@ export default function Settings() {
         await invoke("shopify_disconnect");
         notify("shopify");
         toast("Shopify déconnecté et identifiants supprimés", "ok");
+      } else if (what === "imported") {
+        const n = await invoke<number>("finance_delete_imported");
+        notify("finance");
+        toast(`${n} transaction(s) importée(s) supprimée(s)`, "ok");
       } else if (what === "finances" || what === "agenda") {
         await invoke("data_reset", { scope: what });
         notify(what === "finances" ? "finance" : "agenda");
@@ -382,6 +386,11 @@ export default function Settings() {
                 </button>
               </div>
             </Row>
+            <Row label="Annuler les imports CSV" hint="Supprime uniquement les transactions venant de relevés importés">
+              <button className="btn sm danger" onClick={() => setConfirm("imported")}>
+                Supprimer
+              </button>
+            </Row>
             <Row label="Effacer les finances">
               <button className="btn sm danger" onClick={() => setConfirm("finances")}>
                 Effacer
@@ -413,7 +422,9 @@ export default function Settings() {
             ? "Déconnecter Shopify ? Les identifiants seront supprimés du Gestionnaire d'identification Windows."
             : confirm === "finances"
               ? "Effacer toutes les transactions, budgets et soldes de départ ? Pensez à exporter une sauvegarde avant."
-              : confirm === "agenda"
+              : confirm === "imported"
+                ? "Supprimer toutes les transactions importées depuis des fichiers CSV ? Vos saisies manuelles sont conservées."
+                : confirm === "agenda"
                 ? "Effacer tous les événements de l'agenda ?"
                 : "Revenir à l'apparence et à la disposition par défaut ?"
         }
