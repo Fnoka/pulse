@@ -1,0 +1,73 @@
+name: Publier une version
+
+# Publication 100 % automatique : à chaque envoi sur `main`, si la version de
+# src-tauri/tauri.conf.json n'a pas encore été publiée, l'installateur est compilé,
+# signé et mis en ligne. Les Pulse installés le détectent et se mettent à jour seuls.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version déjà publiée ?
+        id: version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          "version=$v" >> $env:GITHUB_OUTPUT
+          gh release view "v$v" --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            "publish=false" >> $env:GITHUB_OUTPUT
+            Write-Host "v$v existe déjà : rien à publier."
+          } else {
+            "publish=true" >> $env:GITHUB_OUTPUT
+            Write-Host "Nouvelle version v$v à publier."
+          }
+          exit 0
+
+      - uses: actions/setup-node@v4
+        if: steps.version.outputs.publish == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.version.outputs.publish == 'true'
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.version.outputs.publish == 'true'
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Dépendances
+        if: steps.version.outputs.publish == 'true'
+        run: npm ci
+
+      - uses: tauri-apps/tauri-action@v1
+        if: steps.version.outputs.publish == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: Pulse v__VERSION__
+          releaseBody: Mise à jour installée automatiquement par Pulse. Pour une première installation, téléchargez le fichier « setup.exe » ci-dessous.
+          releaseDraft: false
+          prerelease: false
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true

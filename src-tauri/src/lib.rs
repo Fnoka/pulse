@@ -1,0 +1,194 @@
+mod agenda;
+mod data;
+mod db;
+mod error;
+mod finance;
+mod media;
+mod secrets;
+mod settings;
+mod shopify;
+mod system;
+mod updater;
+
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager, WindowEvent,
+};
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+        system::set_window_visible(app, true);
+    }
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Ouvrir Pulse", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&open, &sep, &quit_item])?;
+    let mut builder = TrayIconBuilder::with_id("pulse-tray")
+        .tooltip("Pulse")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_main(app),
+            "quit" => quit(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn window_hide(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+        system::set_window_visible(&app, false);
+    }
+}
+
+/// Quitter : si une mise à jour est prête, elle s'installe (sans relancer Pulse).
+fn quit(app: &AppHandle) {
+    if !updater::install_on_quit(app) {
+        app.exit(0);
+    }
+}
+
+#[tauri::command]
+fn app_quit(app: AppHandle) {
+    quit(&app);
+}
+
+/// Notifie après une mise à jour et mémorise la version lancée.
+fn announce_update(app: &AppHandle) {
+    use tauri_plugin_notification::NotificationExt;
+    let db = app.state::<db::Db>();
+    let current = app.package_info().version.to_string();
+    let last = settings::get_raw(&db, "app.lastVersion").ok().flatten().and_then(|v| v.as_str().map(String::from));
+    if let Some(prev) = last {
+        if prev != current && settings::ui_bool(&db, "notifications", true) {
+            let _ = app
+                .notification()
+                .builder()
+                .title("Pulse a été mis à jour")
+                .body(format!("Version {current} installée (précédente : {prev})."))
+                .show();
+        }
+    }
+    let _ = settings::set_raw(&db, "app.lastVersion", &serde_json::json!(current));
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let started_minimized = std::env::args().any(|a| a == "--minimized");
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--minimized"]),
+        ))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(move |app| {
+            let dir = app.path().app_data_dir()?;
+            let database = db::Db::open(&dir.join("pulse.db")).map_err(|e| e.to_string())?;
+            app.manage(database);
+            app.manage(system::SystemState::new());
+            app.manage(media::MediaHandle::new());
+            app.manage(shopify::ShopifyState::new());
+            app.manage(updater::UpdaterState::new(app.package_info().version.to_string()));
+
+            // Relance après une mise à jour installée en arrière-plan : on reste discret.
+            let db_state = app.state::<db::Db>();
+            let after_silent_update = settings::get_raw(&db_state, updater::START_HIDDEN_KEY)
+                .ok()
+                .flatten()
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if after_silent_update {
+                let _ = settings::set_raw(&db_state, updater::START_HIDDEN_KEY, &serde_json::json!(false));
+            }
+            let start_hidden = started_minimized || after_silent_update;
+
+            let handle = app.handle().clone();
+            build_tray(&handle)?;
+            system::start(handle.clone());
+            media::start(handle.clone());
+            agenda::start_reminder_loop(handle.clone());
+            updater::start(handle.clone());
+            announce_update(&handle);
+
+            if !start_hidden {
+                show_main(&handle);
+            } else {
+                system::set_window_visible(&handle, false);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                let app = window.app_handle();
+                let to_tray = settings::ui_bool(&app.state::<db::Db>(), "closeToTray", true);
+                if to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    system::set_window_visible(app, false);
+                }
+            }
+            WindowEvent::Focused(true) => system::set_window_visible(window.app_handle(), true),
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            window_hide,
+            app_quit,
+            settings::settings_get,
+            settings::settings_set,
+            finance::finance_list,
+            finance::finance_add,
+            finance::finance_update,
+            finance::finance_delete,
+            finance::finance_summary,
+            finance::finance_get_opening,
+            finance::finance_set_opening,
+            finance::finance_set_budget,
+            finance::finance_csv_preview,
+            finance::finance_csv_import,
+            agenda::agenda_list,
+            agenda::agenda_upcoming,
+            agenda::agenda_create,
+            agenda::agenda_update,
+            agenda::agenda_delete,
+            system::system_snapshot,
+            media::media_state,
+            media::media_command,
+            shopify::shopify_status,
+            shopify::shopify_connect,
+            shopify::shopify_disconnect,
+            shopify::shopify_report,
+            data::data_export,
+            data::data_import,
+            data::data_reset,
+            data::app_info,
+            updater::updater_status,
+            updater::updater_check,
+            updater::updater_install_now,
+            updater::updater_postpone,
+        ])
+        .run(tauri::generate_context!())
+        .expect("erreur au lancement de Pulse");
+}

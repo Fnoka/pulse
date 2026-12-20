@@ -1,0 +1,203 @@
+export type PageId = "home" | "business" | "finances" | "agenda" | "pc" | "media" | "settings";
+
+export interface CpuInfo {
+  name: string;
+  usage: number;
+  perCore: number[];
+  frequencyMhz: number | null;
+  baseMhz: number | null;
+  temperatureC: number | null;
+  physicalCores: number | null;
+  logicalCores: number;
+}
+export interface MemoryInfo {
+  total: number;
+  used: number;
+  available: number;
+  usage: number;
+}
+export interface GpuInfo {
+  name: string;
+  usage: number | null;
+  temperatureC: number | null;
+  vramUsed: number | null;
+  vramTotal: number | null;
+  coreMhz: number | null;
+  memoryMhz: number | null;
+}
+export interface DiskInfo {
+  name: string;
+  mount: string;
+  kind: string;
+  fileSystem: string;
+  total: number;
+  available: number;
+  used: number;
+  removable: boolean;
+}
+export interface Snapshot {
+  ts: number;
+  hostname: string;
+  os: string;
+  cpu: CpuInfo;
+  memory: MemoryInfo;
+  gpus: GpuInfo[];
+  disks: DiskInfo[];
+  diskTemps: { name: string; temperatureC: number }[];
+  network: { rxPerSec: number; txPerSec: number; totalRx: number; totalTx: number };
+  uptimeSecs: number;
+  sensors: { source: "librehardwaremonitor" | "none" | "unsupported"; message: string };
+}
+
+export interface MediaSession {
+  id: string;
+  appName: string;
+  title: string;
+  playing: boolean;
+}
+export interface MediaState {
+  supported: boolean;
+  active: boolean;
+  sessionId: string;
+  appId: string;
+  appName: string;
+  title: string;
+  artist: string;
+  album: string;
+  status: "playing" | "paused" | "stopped" | "changing" | "closed" | "unknown" | "";
+  positionMs: number | null;
+  durationMs: number | null;
+  positionUpdatedAt: number | null;
+  canPlay: boolean;
+  canPause: boolean;
+  canNext: boolean;
+  canPrevious: boolean;
+  canSeek: boolean;
+  thumbnail: string | null;
+  volume: number | null;
+  muted: boolean | null;
+  volumeScope: "app" | "system" | null;
+  sessions: MediaSession[];
+  error: string | null;
+}
+
+export type MediaCommand =
+  | { type: "playPause" }
+  | { type: "play" }
+  | { type: "pause" }
+  | { type: "next" }
+  | { type: "previous" }
+  | { type: "seek"; positionMs: number }
+  | { type: "setVolume"; value: number }
+  | { type: "toggleMute" }
+  | { type: "selectSession"; id: string | null }
+  | { type: "refresh" };
+
+export type TxKind = "income" | "expense" | "saving";
+export interface Transaction {
+  id: string;
+  kind: TxKind;
+  amountCents: number;
+  category: string;
+  description: string;
+  date: string;
+  source: string;
+}
+export interface FinanceSummary {
+  month: string;
+  currency: string;
+  hasData: boolean;
+  transactionCount: number;
+  balanceCents: number;
+  savingsCents: number;
+  netWorthCents: number;
+  monthIncomeCents: number;
+  monthExpenseCents: number;
+  monthSavingCents: number;
+  prevMonthIncomeCents: number;
+  prevMonthExpenseCents: number;
+  budgetTotalCents: number;
+  budgetRemainingCents: number | null;
+  byCategory: { category: string; amountCents: number; prevAmountCents: number }[];
+  budgets: { category: string; limitCents: number; spentCents: number }[];
+  series: {
+    month: string;
+    incomeCents: number;
+    expenseCents: number;
+    savingCents: number;
+    balanceCents: number;
+    savingsCents: number;
+    netWorthCents: number;
+  }[];
+}
+export interface FinanceOpening {
+  balanceCents: number;
+  savingsCents: number;
+  currency: string;
+}
+
+export interface CalEvent {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  start: string; // YYYY-MM-DDTHH:MM
+  end: string;
+  allDay: boolean;
+  reminderMinutes: number | null;
+  source: string;
+}
+export type EventInput = Omit<CalEvent, "id" | "source">;
+
+export interface ShopifyConfig {
+  shopDomain: string;
+  authMode: "client_credentials" | "access_token";
+  clientId?: string | null;
+  shopName?: string | null;
+  currency?: string | null;
+  scopes: string[];
+  connectedAt?: string | null;
+}
+export interface Kpi {
+  value: number | null;
+  prev: number | null;
+  derived?: boolean;
+}
+export interface ShopifyReport {
+  range: { from: string; to: string; prevFrom: string; prevTo: string; granularity: string };
+  currency: string | null;
+  shopName: string | null;
+  source: "shopifyql" | "orders" | "demo";
+  kpis: Record<
+    | "revenue"
+    | "orders"
+    | "aov"
+    | "itemsSold"
+    | "refunds"
+    | "sessions"
+    | "visitors"
+    | "addToCart"
+    | "reachedCheckout"
+    | "completedCheckout"
+    | "conversionRate"
+    | "abandoned",
+    Kpi
+  >;
+  revenueSeries: { t: string; revenue: number; orders: number; prevRevenue: number | null; prevOrders?: number | null }[];
+  visitorSeries: { t: string; sessions: number; visitors: number }[];
+  topProducts: { title: string; revenue: number; quantity: number }[];
+  errors: Record<string, string>;
+  fetchedAt: string;
+}
+
+export interface UpdateStatus {
+  state: "idle" | "checking" | "uptodate" | "downloading" | "ready" | "installing" | "error";
+  currentVersion: string;
+  availableVersion: string | null;
+  notes: string | null;
+  progress: number | null;
+  lastCheck: string | null;
+  error: string | null;
+  installAt: number | null;
+  postponed: boolean;
+}
