@@ -57,13 +57,29 @@ jobs:
         if: steps.version.outputs.publish == 'true'
         run: npm ci
 
+      - uses: actions/setup-python@v5
+        if: steps.version.outputs.publish == 'true'
+        with:
+          python-version: "3.12"
+
+      # Le secret TAURI_KEY (44 caractères) suffit : la clé complète en est dérivée.
+      - name: Clé de signature
+        if: steps.version.outputs.publish == 'true'
+        shell: pwsh
+        env:
+          TAURI_KEY: ${{ secrets.TAURI_KEY }}
+        run: |
+          python -m pip install --quiet cryptography
+          $k = python scripts/signing_key.py private "$env:TAURI_KEY"
+          if ($LASTEXITCODE -ne 0 -or -not $k) { throw "Secret TAURI_KEY absent ou invalide" }
+          Write-Host "::add-mask::$k"
+          "TAURI_SIGNING_PRIVATE_KEY=$k" >> $env:GITHUB_ENV
+
       - uses: tauri-apps/tauri-action@v1
         if: steps.version.outputs.publish == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # La clé privée est stockée en quatre secrets (limite de taille de l'interface GitHub).
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_KEY_PART1 }}${{ secrets.TAURI_KEY_PART2 }}${{ secrets.TAURI_KEY_PART3 }}${{ secrets.TAURI_KEY_PART4 }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           tagName: v__VERSION__
           releaseName: Pulse v__VERSION__
