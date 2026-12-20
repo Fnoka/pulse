@@ -61,7 +61,8 @@ jobs:
         if: steps.version.outputs.publish == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          # La clé privée est stockée en deux secrets (limite de taille de l'interface GitHub).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_KEY_PART1 }}${{ secrets.TAURI_KEY_PART2 }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__

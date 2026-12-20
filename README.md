@@ -59,7 +59,7 @@ Pulse se met à jour seul (`tauri-plugin-updater`) :
 
 **Publication** : à chaque envoi sur `main`, le workflow `.github/workflows/release.yml` vérifie si la version de `src-tauri/tauri.conf.json` est nouvelle ; si oui il compile, signe et publie la release GitHub avec `latest.json`. Pour changer de version : `node scripts/version.mjs X.Y.Z`.
 
-**Clé de signature** : la clé privée et son mot de passe sont dans `..\Pulse-signature\` (hors du dépôt) et dans les secrets GitHub `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Sans elle, impossible de publier une mise à jour acceptée par les Pulse installés : gardez-en une copie de sauvegarde.
+**Clé de signature** : stockée hors du dépôt dans `..\Pulse-signature\` (fichiers `SECRET-1/2/3-…txt`) et dans les secrets GitHub `TAURI_KEY_PART1` + `TAURI_KEY_PART2` (clé coupée en deux, limite de taille de l'interface GitHub) et `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Sans elle, impossible de publier une mise à jour acceptée par les Pulse installés : gardez une copie de `sauvegarde\cle-privee-complete.txt`.
 
 ## Intégrations
 
