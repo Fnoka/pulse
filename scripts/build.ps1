@@ -25,9 +25,11 @@ npm install 2>&1 | Tee-Object -FilePath $log -Append
 "--- tauri build ---" | Tee-Object -FilePath $log -Append
 # Signature des mises à jour : clé privée conservée hors du projet, dans ..\Pulse-signature
 $sig = Join-Path (Split-Path -Parent (Get-Location)) "Pulse-signature"
-if ((Test-Path "$sig\SECRET-1-TAURI_KEY_PART1.txt") -and (Test-Path "$sig\SECRET-2-TAURI_KEY_PART2.txt") -and (Test-Path "$sig\SECRET-3-TAURI_SIGNING_PRIVATE_KEY_PASSWORD.txt")) {
-  $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content "$sig\SECRET-1-TAURI_KEY_PART1.txt" -Raw).Trim() + (Get-Content "$sig\SECRET-2-TAURI_KEY_PART2.txt" -Raw).Trim()
-  $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = (Get-Content "$sig\SECRET-3-TAURI_SIGNING_PRIVATE_KEY_PASSWORD.txt" -Raw).Trim()
+$parts = 1..4 | ForEach-Object { "$sig\SECRET-$_-TAURI_KEY_PART$_.txt" }
+$pwdFile = "$sig\SECRET-5-TAURI_SIGNING_PRIVATE_KEY_PASSWORD.txt"
+if ((($parts + $pwdFile) | Where-Object { -not (Test-Path $_) }).Count -eq 0) {
+  $env:TAURI_SIGNING_PRIVATE_KEY = ($parts | ForEach-Object { (Get-Content $_ -Raw).Trim() }) -join ""
+  $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = (Get-Content $pwdFile -Raw).Trim()
   "Signature des mises à jour : activée" | Tee-Object -FilePath $log -Append
   npm run app:build 2>&1 | Tee-Object -FilePath $log -Append
 } else {
