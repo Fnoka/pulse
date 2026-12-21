@@ -1,6 +1,7 @@
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { lazy, Suspense, useEffect } from "react";
 import { Sidebar, TitleBar } from "./components/Shell";
+import { Splash, useIntro } from "./components/Splash";
 import { Toasts } from "./components/ui";
 import { UpdateToast } from "./components/UpdateToast";
 import { isTauri } from "./lib/ipc";
@@ -8,12 +9,20 @@ import { useApp, useLive } from "./lib/store";
 import type { PageId } from "./lib/types";
 import Home from "./pages/Home";
 
-const Business = lazy(() => import("./pages/Business"));
-const Finances = lazy(() => import("./pages/Finances"));
-const Agenda = lazy(() => import("./pages/Agenda"));
-const PC = lazy(() => import("./pages/PC"));
-const Media = lazy(() => import("./pages/Media"));
-const Settings = lazy(() => import("./pages/Settings"));
+const loaders = {
+  business: () => import("./pages/Business"),
+  finances: () => import("./pages/Finances"),
+  agenda: () => import("./pages/Agenda"),
+  pc: () => import("./pages/PC"),
+  media: () => import("./pages/Media"),
+  settings: () => import("./pages/Settings"),
+};
+const Business = lazy(loaders.business);
+const Finances = lazy(loaders.finances);
+const Agenda = lazy(loaders.agenda);
+const PC = lazy(loaders.pc);
+const Media = lazy(loaders.media);
+const Settings = lazy(loaders.settings);
 
 const VIEWS: Record<PageId, React.ComponentType> = {
   home: Home,
@@ -29,11 +38,19 @@ export default function App() {
   const { ready, page, load } = useApp();
   const motionMode = useApp((s) => s.ui.motion);
   const start = useLive((s) => s.start);
+  const intro = useIntro(ready);
+  // L'interface est montée quand l'animation de lancement s'ouvre : ses entrées en cascade s'enchaînent.
+  const shown = intro.phase === "reveal" || intro.phase === "done";
 
   useEffect(() => {
     load();
     start();
   }, [load, start]);
+
+  // Une fois l'application affichée, les autres pages sont préchargées : la navigation est immédiate.
+  useEffect(() => {
+    if (intro.phase === "done") Object.values(loaders).forEach((f) => f().catch(() => {}));
+  }, [intro.phase]);
 
   // Raccourcis clavier : Ctrl+1…7 pour naviguer.
   useEffect(() => {
@@ -55,13 +72,16 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion={reduced ? "always" : "never"}>
-      <div className="ambient">
-        <i />
-        <i />
-        <i />
-        <div className="grain" />
-      </div>
-      {ready && (
+      {/* Fond flouté et animé, coûteux : absent tant que l'écran de lancement le recouvre. */}
+      {shown && (
+        <div className="ambient">
+          <i />
+          <i />
+          <i />
+          <div className="grain" />
+        </div>
+      )}
+      {shown && (
         <div className="app">
           <TitleBar />
           <Sidebar />
@@ -85,6 +105,7 @@ export default function App() {
       )}
       <Toasts />
       <UpdateToast />
+      <Splash {...intro} />
       {!isTauri && (
         <div className="preview-banner">
           <span className="badge demo">Aperçu navigateur — données simulées, hors application</span>

@@ -14,7 +14,7 @@ mod updater;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, WindowEvent,
+    AppHandle, Emitter, Manager, WindowEvent,
 };
 
 /// Affiche la fenêtre principale et la place devant toutes les autres.
@@ -29,6 +29,8 @@ fn show_main(app: &AppHandle) {
         let _ = w.set_focus();
         let _ = w.set_always_on_top(false);
         system::set_window_visible(app, true);
+        // Démarrage caché : l'animation de lancement attend ce signal pour se jouer.
+        let _ = app.emit("window://shown", ());
     }
 }
 
