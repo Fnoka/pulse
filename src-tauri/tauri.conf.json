@@ -65,7 +65,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVDMjRCMDFFOUIyNDJFMDIKUldRQ0xpU2JIckFrWE9sL2FxMVFMOFJHQUk4MzZzZUROL3lKTjhQNXk5UGhvOUFqWW10STFYY3AK",
       "endpoints": [
-        "https://github.com/Fnoka/pulse/releases/latest/download/latest.json"
+        "https://github.com/hidzaoihgfr/pulse/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"

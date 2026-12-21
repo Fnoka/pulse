@@ -53,7 +53,7 @@ L'installateur se trouve ensuite dans `src-tauri\target\release\bundle\nsis\`.
 
 Pulse se met à jour seul (`tauri-plugin-updater`) :
 
-1. 15 s après le lancement puis toutes les 3 h, l'app lit `https://github.com/Fnoka/pulse/releases/latest/download/latest.json`.
+1. 15 s après le lancement puis toutes les 3 h, l'app lit `https://github.com/hidzaoihgfr/pulse/releases/latest/download/latest.json`.
 2. Si une version plus récente existe, elle est téléchargée en arrière-plan et sa **signature est vérifiée** avec la clé publique intégrée à l'app.
 3. Installation automatique : immédiate si Pulse est réduit dans la zone de notification (il redémarre réduit), sinon après un compte à rebours d'une minute (bouton « Plus tard » possible). Une version prête est aussi installée à la fermeture.
 
