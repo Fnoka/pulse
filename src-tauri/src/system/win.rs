@@ -3,8 +3,8 @@
 //! - DXGI : nom des GPU et VRAM totale
 //! - D3DKMT (perfdata) : température GPU et fréquences — la source du Gestionnaire des tâches
 //! - PDH « Processor Information » : fréquence CPU effective
-use super::GpuInfo;
-use std::collections::HashMap;
+use super::{physical_adapters, GpuInfo, HardwareId};
+use std::collections::{HashMap, HashSet};
 use windows::core::{PCWSTR, HSTRING};
 use windows::Win32::Foundation::LUID;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
@@ -20,6 +20,7 @@ type PDH_HCOUNTER = isize;
 
 struct Adapter {
     name: String,
+    hardware: HardwareId,
     luid: LUID,
     luid_key: String,
     vram_total: u64,
@@ -36,6 +37,8 @@ pub struct Collector {
     gpu_mem: Option<PDH_HCOUNTER>,
     cpu_perf: Option<PDH_HCOUNTER>,
     adapters: Vec<Adapter>,
+    /// Cartes pour lesquelles Windows a déjà publié des compteurs (donc réelles).
+    measured: HashSet<String>,
 }
 
 unsafe impl Send for Collector {}
@@ -66,6 +69,7 @@ fn enumerate_adapters() -> Vec<Adapter> {
             }
             out.push(Adapter {
                 name,
+                hardware: (desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision),
                 luid: desc.AdapterLuid,
                 luid_key: luid_key(&desc.AdapterLuid),
                 vram_total: desc.DedicatedVideoMemory as u64,
@@ -174,13 +178,13 @@ impl Collector {
         unsafe {
             let mut q: PDH_HQUERY = 0;
             if PdhOpenQueryW(PCWSTR::null(), 0, &mut q) != 0 {
-                return Collector { query: None, gpu_engine: None, gpu_mem: None, cpu_perf: None, adapters };
+                return Collector { query: None, gpu_engine: None, gpu_mem: None, cpu_perf: None, adapters, measured: HashSet::new() };
             }
             let gpu_engine = add_counter(q, r"\GPU Engine(*)\Utilization Percentage");
             let gpu_mem = add_counter(q, r"\GPU Adapter Memory(*)\Dedicated Usage");
             let cpu_perf = add_counter(q, r"\Processor Information(_Total)\% Processor Performance");
             let _ = PdhCollectQueryData(q);
-            Collector { query: Some(q), gpu_engine, gpu_mem, cpu_perf, adapters }
+            Collector { query: Some(q), gpu_engine, gpu_mem, cpu_perf, adapters, measured: HashSet::new() }
         }
     }
 
@@ -223,10 +227,13 @@ impl Collector {
                 }
             }
         }
-        let gpus = self
-            .adapters
-            .iter()
-            .map(|a| {
+        self.measured.extend(usage_by_luid.keys().chain(mem_by_luid.keys()).cloned());
+        let candidates: Vec<(HardwareId, bool)> =
+            self.adapters.iter().map(|a| (a.hardware, self.measured.contains(&a.luid_key))).collect();
+        let gpus = physical_adapters(&candidates)
+            .into_iter()
+            .map(|i| {
+                let a = &self.adapters[i];
                 let (temp, core, mem) = kmt_perf(a.luid);
                 GpuInfo {
                     name: a.name.clone(),

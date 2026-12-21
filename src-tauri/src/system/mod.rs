@@ -108,6 +108,29 @@ pub struct Snapshot {
     pub sensors: SensorStatus,
 }
 
+/// Identité matérielle d'une carte graphique : (fabricant, modèle, sous-système, révision).
+#[cfg(any(windows, test))]
+type HardwareId = (u32, u32, u32, u32);
+
+/// Écarte les doublons de cartes graphiques et renvoie les indices à garder.
+///
+/// Les pilotes d'écran virtuel (bureau à distance, casque VR, écran sans fil…) font apparaître
+/// plusieurs fois la même carte dans DXGI, avec un identifiant de session différent. Windows ne
+/// publie des compteurs que pour la vraie : parmi des cartes au matériel identique, on garde donc
+/// celles qui sont mesurées. Deux vraies cartes du même modèle restent ainsi toutes les deux
+/// visibles. Si aucune n'est mesurée (compteurs indisponibles), on garde la première.
+#[cfg(any(windows, test))]
+fn physical_adapters(candidates: &[(HardwareId, bool)]) -> Vec<usize> {
+    (0..candidates.len())
+        .filter(|&i| {
+            let (hardware, measured) = candidates[i];
+            let twin_measured = candidates.iter().any(|(h, m)| *h == hardware && *m);
+            let first = !candidates[..i].iter().any(|(h, _)| *h == hardware);
+            measured || (!twin_measured && first)
+        })
+        .collect()
+}
+
 pub struct SystemState {
     latest: Mutex<Option<Snapshot>>,
     interval_ms: AtomicU64,
@@ -340,5 +363,29 @@ fn run(app: AppHandle) {
         let guard = m.lock().unwrap();
         let (mut g, _) = c.wait_timeout_while(guard, wait, |woken| !*woken).unwrap();
         *g = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RTX: HardwareId = (0x10de, 0x2803, 0x1, 0xa1);
+    const IGPU: HardwareId = (0x1002, 0x164e, 0x2, 0xc1);
+
+    #[test]
+    fn drops_virtual_display_duplicates() {
+        // Une vraie carte et deux doublons sans compteurs.
+        assert_eq!(physical_adapters(&[(RTX, true), (RTX, false), (RTX, false)]), [0]);
+        // Le doublon peut être listé avant la vraie carte.
+        assert_eq!(physical_adapters(&[(RTX, false), (RTX, true)]), [1]);
+        // La puce graphique du processeur reste affichée, mesurée ou non.
+        assert_eq!(physical_adapters(&[(RTX, true), (IGPU, true), (RTX, false)]), [0, 1]);
+        assert_eq!(physical_adapters(&[(RTX, true), (IGPU, false)]), [0, 1]);
+        // Deux vraies cartes identiques.
+        assert_eq!(physical_adapters(&[(RTX, true), (RTX, true)]), [0, 1]);
+        // Compteurs indisponibles.
+        assert_eq!(physical_adapters(&[(RTX, false), (RTX, false)]), [0]);
+        assert!(physical_adapters(&[]).is_empty());
     }
 }
