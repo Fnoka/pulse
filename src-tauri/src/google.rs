@@ -69,8 +69,23 @@ impl VEvent {
     }
 }
 
+/// Déséchappement iCal en une seule passe (RFC 5545 §3.3.11) : « \\n » reste « \n » littéral
+/// au lieu de devenir un saut de ligne (ex. un chemin « C:\\new » dans une description).
 fn unescape(s: &str) -> String {
-    s.replace("\\n", "\n").replace("\\N", "\n").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') | Some('N') => out.push('\n'),
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 fn parse_line(line: &str) -> Option<Prop> {
@@ -433,5 +448,12 @@ BEGIN:VEVENT\r\nDTSTART:20261222T130000Z\r\nUID:annule@google.com\r\nSTATUS:CANC
         assert!(occ.iter().any(|o| o.title == "Rendez-vous très long titre qui continue"));
         assert!(!occ.iter().any(|o| o.title == "Annulé"));
         assert_eq!(sport[0].description, "Jambes, dos");
+    }
+
+    #[test]
+    fn unescapes_in_one_pass() {
+        assert_eq!(unescape("a\\nb\\,c\\;d"), "a\nb,c;d");
+        assert_eq!(unescape("C:\\\\new"), "C:\\new");
+        assert_eq!(unescape("fin\\"), "fin\\");
     }
 }

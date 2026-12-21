@@ -17,13 +17,37 @@ use tauri::{
     AppHandle, Manager, WindowEvent,
 };
 
+/// Affiche la fenêtre principale et la place devant toutes les autres.
+/// Windows refuse parfois de donner le premier plan à une application qui vient de se lancer
+/// (au démarrage de la session notamment) : un passage éclair en « toujours au premier plan »
+/// la fait passer devant les autres fenêtres, puis on rétablit le comportement normal.
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
+        let _ = w.set_always_on_top(true);
         let _ = w.set_focus();
+        let _ = w.set_always_on_top(false);
         system::set_window_visible(app, true);
     }
+}
+
+/// Lancement avec la session Windows : d'autres applications démarrent en même temps et
+/// peuvent passer devant Pulse. On le remet au premier plan quelques secondes plus tard
+/// s'il n'a pas le focus (et seulement s'il est toujours affiché).
+fn keep_in_front_after_boot(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        for delay in [1500u64, 3500] {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            let Some(w) = app.get_webview_window("main") else { return };
+            let visible = w.is_visible().unwrap_or(false);
+            let minimized = w.is_minimized().unwrap_or(false);
+            if !visible || minimized || w.is_focused().unwrap_or(false) {
+                continue;
+            }
+            show_main(&app);
+        }
+    });
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
@@ -93,13 +117,15 @@ fn announce_update(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let started_minimized = std::env::args().any(|a| a == "--minimized");
+    // Lancement automatique avec Windows (« --minimized » : ancienne inscription, avant la 0.3.2).
+    // Pulse s'ouvre désormais au premier plan dans les deux cas.
+    let launched_at_boot = std::env::args().any(|a| a == "--autostart" || a == "--minimized");
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--minimized"]),
+            Some(vec!["--autostart"]),
         ))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
@@ -124,7 +150,7 @@ pub fn run() {
             if after_silent_update {
                 let _ = settings::set_raw(&db_state, updater::START_HIDDEN_KEY, &serde_json::json!(false));
             }
-            let start_hidden = started_minimized || after_silent_update;
+            let start_hidden = after_silent_update;
 
             let handle = app.handle().clone();
             build_tray(&handle)?;
@@ -137,6 +163,9 @@ pub fn run() {
 
             if !start_hidden {
                 show_main(&handle);
+                if launched_at_boot {
+                    keep_in_front_after_boot(handle.clone());
+                }
             } else {
                 system::set_window_visible(&handle, false);
             }

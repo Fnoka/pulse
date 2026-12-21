@@ -25,6 +25,13 @@ fn dump_table(conn: &rusqlite::Connection, sql: &str) -> AppResult<Vec<Value>> {
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+/// Réglages transférables d'un PC à l'autre. Exclus : connexions (Shopify, Google : leurs secrets
+/// restent dans le Gestionnaire d'identification de ce PC) et état interne (mises à jour, dernière
+/// version lancée), qui ferait croire après restauration à une connexion active ou à une mise à jour.
+fn is_portable_setting(key: &str) -> bool {
+    !["shopify.", "google.", "updater.", "app."].iter().any(|p| key.starts_with(p))
+}
+
 #[tauri::command]
 pub fn data_export(db: State<'_, Db>, path: String) -> AppResult<()> {
     let conn = db.0.lock();
@@ -32,8 +39,11 @@ pub fn data_export(db: State<'_, Db>, path: String) -> AppResult<()> {
         "app": "pulse",
         "format": 1,
         "exportedAt": chrono::Local::now().to_rfc3339(),
-        // Les secrets (jetons Shopify) ne sont jamais exportés.
-        "settings": dump_table(&conn, "SELECT key, value FROM settings WHERE key NOT LIKE 'shopify.%'")?,
+        // Les secrets (jetons Shopify) ne sont jamais exportés, ni l'état interne propre à ce PC.
+        "settings": dump_table(&conn, "SELECT key, value FROM settings")?
+            .into_iter()
+            .filter(|o| o["key"].as_str().map(is_portable_setting).unwrap_or(false))
+            .collect::<Vec<_>>(),
         "transactions": dump_table(&conn, "SELECT * FROM transactions")?,
         "budgets": dump_table(&conn, "SELECT * FROM budgets")?,
         "events": dump_table(&conn, "SELECT * FROM events")?,
@@ -53,6 +63,9 @@ pub fn data_import(db: State<'_, Db>, path: String) -> AppResult<Value> {
     let s = |o: &Value, k: &str| o[k].as_str().unwrap_or("").to_string();
     let mut counts = (0, 0, 0);
     for o in v["settings"].as_array().cloned().unwrap_or_default() {
+        if !is_portable_setting(&s(&o, "key")) {
+            continue;
+        }
         tx.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?1, ?2)", params![s(&o, "key"), s(&o, "value")])?;
     }
     for o in v["transactions"].as_array().cloned().unwrap_or_default() {

@@ -1,7 +1,7 @@
 import { motion } from "framer-motion";
-import { Activity, Briefcase, CalendarDays, Cpu, Home, Minus, Music2, Settings, Square, Wallet, X } from "lucide-react";
+import { Activity, Briefcase, CalendarDays, Cpu, Home, Maximize2, Minimize2, Minus, Music2, Settings, Wallet, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "../lib/ipc";
 import { useApp } from "../lib/store";
 import type { PageId } from "../lib/types";
@@ -17,26 +17,90 @@ export const PAGES: Record<PageId, { label: string; icon: LucideIcon }> = {
   settings: { label: "Paramètres", icon: Settings },
 };
 
-async function win() {
+type AppWindow = import("@tauri-apps/api/window").Window;
+let current: AppWindow | null = null;
+async function win(): Promise<AppWindow> {
+  if (current) return current;
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
-  return getCurrentWindow();
+  return (current = getCurrentWindow());
+}
+
+/**
+ * Plein écran (la barre des tâches est masquée) : bouton « Plein écran », double-clic sur la
+ * barre de titre ou F11. L'état est relu à chaque redimensionnement pour rester juste.
+ */
+function useFullscreen() {
+  const [fullscreen, setFullscreen] = useState(false);
+  const refresh = useCallback(async () => {
+    try {
+      setFullscreen(await (await win()).isFullscreen());
+    } catch {
+      /* fenêtre indisponible */
+    }
+  }, []);
+  const toggle = useCallback(async () => {
+    try {
+      const w = await win();
+      const next = !(await w.isFullscreen());
+      await w.setFullscreen(next);
+      setFullscreen(next);
+    } catch {
+      /* fenêtre indisponible */
+    }
+  }, []);
+  useEffect(() => {
+    if (!isTauri) return;
+    refresh();
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    win()
+      .then((w) => w.onResized(refresh))
+      .then((u) => (disposed ? u() : (unlisten = u)))
+      .catch(() => {});
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F11") {
+        e.preventDefault();
+        toggle();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      disposed = true;
+      unlisten?.();
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [refresh, toggle]);
+  return { fullscreen, toggle };
 }
 
 export function TitleBar() {
+  const { fullscreen, toggle } = useFullscreen();
+  // Déplacement de la fenêtre géré ici (et non par data-tauri-drag-region, qui agrandit au
+  // double-clic) : le double-clic bascule en plein écran, comme le bouton.
+  const onMouseDown = (e: React.MouseEvent) => {
+    if (!isTauri || e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+    if (e.detail === 2) {
+      toggle();
+    } else if (e.detail === 1 && !fullscreen) {
+      win()
+        .then((w) => w.startDragging())
+        .catch(() => {});
+    }
+  };
   return (
-    <div className="titlebar" data-tauri-drag-region>
-      <div className="brand" data-tauri-drag-region>
+    <div className="titlebar" onMouseDown={onMouseDown}>
+      <div className="brand">
         <Activity size={14} strokeWidth={2.4} style={{ color: "var(--accent)" }} />
         PULSE
       </div>
-      <div className="drag" data-tauri-drag-region />
+      <div className="drag" />
       {isTauri && (
         <>
           <button className="winbtn" aria-label="Réduire" onClick={async () => (await win()).minimize()}>
             <Minus size={15} />
           </button>
-          <button className="winbtn" aria-label="Agrandir" onClick={async () => (await win()).toggleMaximize()}>
-            <Square size={12} />
+          <button className="winbtn" aria-label={fullscreen ? "Quitter le plein écran (F11)" : "Plein écran (F11)"} onClick={toggle}>
+            {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </button>
           <button className="winbtn close" aria-label="Fermer" onClick={async () => (await win()).close()}>
             <X size={16} />

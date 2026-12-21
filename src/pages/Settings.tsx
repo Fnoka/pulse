@@ -75,7 +75,7 @@ export default function Settings() {
       if (v) await m.enable();
       else await m.disable();
       setAutostart(await m.isEnabled());
-      toast(v ? "Pulse démarrera avec Windows (réduit dans la zone de notification)" : "Démarrage automatique désactivé", "ok");
+      toast(v ? "Pulse s'ouvrira avec Windows" : "Démarrage automatique désactivé", "ok");
     } catch (e) {
       fail(e);
     }
@@ -291,7 +291,7 @@ export default function Settings() {
 
           <Glass delay={0.08}>
             <CardTitle icon={<Power size={15} />}>Système</CardTitle>
-            <Row label="Démarrer avec Windows" hint="Lancement discret dans la zone de notification">
+            <Row label="Démarrer avec Windows" hint="Pulse s'ouvre au premier plan à l'ouverture de session">
               {autostart == null ? <span className="faint">—</span> : <Switch on={autostart} onChange={toggleAutostart} />}
             </Row>
             <Row label="Fermer dans la zone de notification" hint="La croix masque la fenêtre ; « Quitter » depuis l'icône ferme Pulse">
