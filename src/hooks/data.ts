@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, errorMessage } from "../lib/ipc";
 import { demoReport } from "../lib/demo";
-import { useApp, useLive } from "../lib/store";
+import { useApp } from "../lib/store";
 import type { CalEvent, FinanceSummary, ShopifyConfig, ShopifyReport } from "../lib/types";
 
 export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
@@ -83,21 +83,6 @@ export function useShopifyReport(period: string, from?: string, to?: string, ena
 }
 
 /** Position de lecture extrapolée localement entre deux mises à jour du backend. */
-export function useMediaPosition(): number | null {
-  const media = useLive((s) => s.media);
-  const [, force] = useState(0);
-  useEffect(() => {
-    if (media?.status !== "playing") return;
-    const id = window.setInterval(() => force((n) => n + 1), 500);
-    return () => window.clearInterval(id);
-  }, [media?.status]);
-  if (!media || media.positionMs == null) return null;
-  let pos = media.positionMs;
-  if (media.status === "playing" && media.positionUpdatedAt) pos += Date.now() - media.positionUpdatedAt;
-  if (media.durationMs != null) pos = Math.min(pos, media.durationMs);
-  return Math.max(0, pos);
-}
-
 export function useNow(intervalMs = 1000) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
