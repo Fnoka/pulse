@@ -201,3 +201,11 @@ export interface UpdateStatus {
   installAt: number | null;
   postponed: boolean;
 }
+
+export interface GoogleConfig {
+  connected: boolean;
+  calendarName: string | null;
+  lastSync: string | null;
+  eventCount: number;
+  error: string | null;
+}

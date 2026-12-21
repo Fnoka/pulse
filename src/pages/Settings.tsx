@@ -1,8 +1,9 @@
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Bell, CloudDownload, Database, Download, Eye, EyeOff, GripVertical, Info, Landmark, Link2, Monitor, Palette, Plug, Power, RotateCcw, Store, Upload, CalendarSync, Cpu, Music2, LayoutGrid } from "lucide-react";
+import { Bell, CloudDownload, Database, Download, Eye, EyeOff, GripVertical, Info, Landmark, Link2, Monitor, Palette, Plug, Power, RotateCcw, Store, Upload, Cpu, Music2, LayoutGrid } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { GoogleCalendarConnect } from "../components/GoogleCalendar";
 import { PAGES } from "../components/Shell";
 import { CardTitle, Confirm, Glass, Pending, Range, Seg, Switch } from "../components/ui";
 import { notify, useShopifyStatus } from "../hooks/data";
@@ -272,14 +273,10 @@ export default function Settings() {
                 <Pending />
               </div>
             </Row>
-            <Row label="Google Agenda" hint="Agenda local fonctionnel ; synchronisation prévue">
-              <div className="row">
-                <Status>
-                  <CalendarSync size={12} /> Local
-                </Status>
-                <Pending />
-              </div>
-            </Row>
+            <div style={{ padding: "0.75rem 0", borderBottom: "1px solid var(--line)" }}>
+              <div style={{ fontWeight: 550, fontSize: "0.9rem", marginBottom: 8 }}>Google Agenda</div>
+              <GoogleCalendarConnect />
+            </div>
             <Row label="Capteurs matériels" hint={snap?.sensors.message ?? "—"}>
               <Status ok={snap?.sensors.source === "librehardwaremonitor"} warn={snap?.sensors.source !== "librehardwaremonitor"}>
                 <Cpu size={12} /> {snap ? (snap.sensors.source === "librehardwaremonitor" ? "LibreHardwareMonitor" : "Partiels") : "…"}

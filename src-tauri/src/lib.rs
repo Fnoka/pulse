@@ -3,6 +3,7 @@ mod data;
 mod db;
 mod error;
 mod finance;
+mod google;
 mod media;
 mod secrets;
 mod settings;
@@ -131,6 +132,7 @@ pub fn run() {
             media::start(handle.clone());
             agenda::start_reminder_loop(handle.clone());
             updater::start(handle.clone());
+            google::start(handle.clone());
             announce_update(&handle);
 
             if !start_hidden {
@@ -174,6 +176,10 @@ pub fn run() {
             agenda::agenda_create,
             agenda::agenda_update,
             agenda::agenda_delete,
+            google::google_status,
+            google::google_connect,
+            google::google_sync,
+            google::google_disconnect,
             system::system_snapshot,
             media::media_state,
             media::media_command,

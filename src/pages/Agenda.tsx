@@ -1,11 +1,12 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, CalendarClock, ChevronLeft, ChevronRight, Plus, RefreshCcw, Trash2 } from "lucide-react";
+import { Bell, CalendarClock, ChevronLeft, ChevronRight, ExternalLink, Plus, RefreshCcw, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CardTitle, Confirm, Glass, Modal, Pending, Seg, Switch } from "../components/ui";
+import { GoogleCalendarConnect } from "../components/GoogleCalendar";
+import { CardTitle, Confirm, Glass, Modal, Seg, Switch } from "../components/ui";
 import { notify, useAsync, useNow, useUpcoming } from "../hooks/data";
-import { EVENT_CATEGORIES, eventColor } from "../lib/catalog";
+import { EVENT_CATEGORIES, GOOGLE_CATEGORY, eventColor } from "../lib/catalog";
 import { capitalize, hm, localIso, parseLocal, ymd } from "../lib/format";
-import { invoke } from "../lib/ipc";
+import { invoke, openExternal } from "../lib/ipc";
 import { useApp } from "../lib/store";
 import type { CalEvent, EventInput } from "../lib/types";
 
@@ -97,6 +98,35 @@ function EventModal({ state, onClose }: { state: { open: boolean; event: CalEven
       fail(e);
     }
   };
+
+  if (state.event?.source === "google") {
+    const e = state.event;
+    const s = parseLocal(e.start);
+    const en = parseLocal(e.end);
+    return (
+      <Modal open={state.open} onClose={onClose} title={e.title} width={480}>
+        <div className="row" style={{ gap: 8, marginBottom: 12 }}>
+          <i style={{ width: 9, height: 9, borderRadius: 3, background: GOOGLE_CATEGORY.color }} />
+          <span className="muted" style={{ fontSize: "0.85rem" }}>Google Agenda · lecture seule</span>
+        </div>
+        <div style={{ fontSize: "0.95rem", fontWeight: 560 }}>
+          {capitalize(s.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" }))}
+        </div>
+        <div className="muted num" style={{ marginTop: 2 }}>
+          {e.allDay ? (e.start.slice(0, 10) === e.end.slice(0, 10) ? "Toute la journée" : `Jusqu'au ${en.toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}`) : `${hm(s)} – ${hm(en)}`}
+        </div>
+        {e.description && <p className="muted" style={{ whiteSpace: "pre-wrap", fontSize: "0.86rem", lineHeight: 1.5, marginBottom: 0 }}>{e.description}</p>}
+        <div className="actions">
+          <button className="btn" onClick={() => openExternal(`https://calendar.google.com/calendar/r/day/${e.start.slice(0, 10).replace(/-/g, "/")}`)}>
+            <ExternalLink size={14} /> Ouvrir dans Google Agenda
+          </button>
+          <button className="btn primary" onClick={onClose}>
+            Fermer
+          </button>
+        </div>
+      </Modal>
+    );
+  }
 
   return (
     <>
@@ -439,7 +469,7 @@ export default function Agenda() {
           </AnimatePresence>
         </Glass>
 
-        <div className="grid" style={{ gap: "1rem" }}>
+        <div className="grid" style={{ gap: "1rem", minWidth: 0 }}>
           <Glass delay={0.08}>
             <CardTitle icon={<CalendarClock size={15} />}>À venir</CardTitle>
             {!upcoming.data?.length ? (
@@ -473,7 +503,7 @@ export default function Agenda() {
           <Glass delay={0.12}>
             <CardTitle icon={<span style={{ width: 15 }} />}>Catégories</CardTitle>
             <div className="grid" style={{ gap: 8 }}>
-              {EVENT_CATEGORIES.map((c) => (
+              {[...EVENT_CATEGORIES, GOOGLE_CATEGORY].map((c) => (
                 <div key={c.id} className="row" style={{ fontSize: "0.84rem", gap: 8 }}>
                   <i style={{ width: 9, height: 9, borderRadius: 3, background: c.color }} />
                   {c.label}
@@ -483,10 +513,7 @@ export default function Agenda() {
           </Glass>
           <Glass delay={0.16}>
             <CardTitle icon={<RefreshCcw size={15} />}>Google Agenda</CardTitle>
-            <div className="faint" style={{ fontSize: "0.8rem", lineHeight: 1.5, marginBottom: 10 }}>
-              La synchronisation bidirectionnelle est prévue. Vos événements restent stockés localement en attendant.
-            </div>
-            <Pending />
+            <GoogleCalendarConnect />
           </Glass>
         </div>
       </div>

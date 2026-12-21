@@ -6,6 +6,7 @@
 
 #[cfg(windows)]
 mod lhm;
+mod sensors;
 #[cfg(windows)]
 mod win;
 

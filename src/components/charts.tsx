@@ -147,7 +147,7 @@ export function AreaChart({
             ))}
           {showAxis &&
             data.map((d, i) =>
-              i % step === 0 || i === data.length - 1 ? (
+              (i % step === 0 && data.length - 1 - i >= step / 2) || i === data.length - 1 ? (
                 <text key={i} className="axis" x={x(i)} y={height - 6} textAnchor={i === 0 ? "start" : i === data.length - 1 ? "end" : "middle"}>
                   {xFormat(d.label)}
                 </text>

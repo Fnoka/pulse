@@ -1,8 +1,7 @@
-import { Clock, Cpu, ExternalLink, Gauge, HardDrive, MemoryStick, MonitorSmartphone, Network, Thermometer } from "lucide-react";
+import { Clock, Cpu, Gauge, HardDrive, MemoryStick, MonitorSmartphone, Network, Thermometer } from "lucide-react";
 import { AreaChart, Legend, Ring } from "../components/charts";
 import { Banner, CardTitle, Glass, Tip } from "../components/ui";
 import { bytes, duration, speed } from "../lib/format";
-import { openExternal } from "../lib/ipc";
 import { useLive } from "../lib/store";
 
 function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
@@ -60,9 +59,6 @@ export default function PC() {
         <div>
           <h1>PC</h1>
           <div className="sub row" style={{ gap: 10 }}>
-            <span className="badge ok live">
-              <span className="dot" /> Temps réel
-            </span>
             <span>{s.hostname}</span>
             <span className="faint">·</span>
             <span>{s.os}</span>
@@ -75,16 +71,9 @@ export default function PC() {
         </div>
       </div>
 
-      {s.sensors.source !== "librehardwaremonitor" && (
+      {s.sensors.source === "none" && (
         <div style={{ marginBottom: "1rem" }}>
-          <Banner kind="warn">
-            <strong>Températures CPU et disques indisponibles.</strong> {s.sensors.message}{" "}
-            {s.sensors.source === "none" && (
-              <a className="link" onClick={() => openExternal("https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases")}>
-                Télécharger LibreHardwareMonitor <ExternalLink size={11} />
-              </a>
-            )}
-          </Banner>
+          <Banner kind="warn">{s.sensors.message}</Banner>
         </div>
       )}
 

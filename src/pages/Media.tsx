@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { AudioLines, Info, ListMusic, MonitorPlay, RefreshCw } from "lucide-react";
+import { AudioLines, ListMusic, MonitorPlay, RefreshCw } from "lucide-react";
 import { Artwork, Progress, Transport, VolumeControl } from "../components/MediaControls";
 import { Banner, CardTitle, Empty, Glass } from "../components/ui";
 import { mediaCommand, useLive } from "../lib/store";
@@ -21,7 +21,7 @@ export default function Media() {
       <div className="page-head">
         <div>
           <h1>Média</h1>
-          <div className="sub">Sessions multimédias Windows : Spotify, YouTube dans Brave, Chrome ou Edge, et lecteurs compatibles</div>
+          <div className="sub">Le son de ta journée, à portée de clic.</div>
         </div>
         <button className="btn" onClick={() => mediaCommand({ type: "refresh" })}>
           <RefreshCw size={15} /> Redétecter
@@ -121,12 +121,6 @@ export default function Media() {
                   ))}
                 </div>
               )}
-            </Glass>
-            <Glass delay={0.12}>
-              <CardTitle icon={<Info size={15} />}>Comment ça marche</CardTitle>
-              <div className="faint" style={{ fontSize: "0.8rem", lineHeight: 1.55 }}>
-                Pulse utilise l'API Windows <em>Global System Media Transport Controls</em>, la même que le panneau multimédia du système. Les commandes agissent directement sur l'application, sans simuler de touches. Le volume passe par le mélangeur audio Windows.
-              </div>
             </Glass>
           </div>
         </div>

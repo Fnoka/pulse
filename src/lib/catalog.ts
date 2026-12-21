@@ -69,7 +69,9 @@ export const EVENT_CATEGORIES = [
   { id: "social", label: "Social", color: "var(--cat-5)" },
   { id: "important", label: "Important", color: "var(--cat-8)" },
 ];
-export const eventColor = (id: string) => EVENT_CATEGORIES.find((c) => c.id === id)?.color ?? "var(--cat-other)";
+/** Événements importés de Google Agenda (non sélectionnable à la création). */
+export const GOOGLE_CATEGORY = { id: "google", label: "Google Agenda", color: "var(--cat-7)" };
+export const eventColor = (id: string) => (id === "google" ? GOOGLE_CATEGORY.color : EVENT_CATEGORIES.find((c) => c.id === id)?.color ?? "var(--cat-other)");
 
 /** Phrases originales, une par jour (cycle sur l'année). */
 export const QUOTES = [

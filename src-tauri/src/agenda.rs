@@ -125,7 +125,7 @@ pub fn agenda_update(db: State<'_, Db>, id: String, input: EventInput) -> AppRes
     validate(&input)?;
     let n = db.0.lock().execute(
         "UPDATE events SET title=?2, description=?3, category=?4, start=?5, end=?6, all_day=?7,
-         reminder_minutes=?8, notified_for=NULL WHERE id=?1",
+         reminder_minutes=?8, notified_for=NULL WHERE id=?1 AND source = 'local'",
         params![
             id,
             input.title.trim(),
@@ -138,14 +138,17 @@ pub fn agenda_update(db: State<'_, Db>, id: String, input: EventInput) -> AppRes
         ],
     )?;
     if n == 0 {
-        return Err(AppError::msg("Événement introuvable"));
+        return Err(AppError::msg("Événement introuvable ou synchronisé depuis Google (modifiable dans Google Agenda)"));
     }
     Ok(())
 }
 
 #[tauri::command]
 pub fn agenda_delete(db: State<'_, Db>, id: String) -> AppResult<()> {
-    db.0.lock().execute("DELETE FROM events WHERE id = ?1", params![id])?;
+    let n = db.0.lock().execute("DELETE FROM events WHERE id = ?1 AND source = 'local'", params![id])?;
+    if n == 0 {
+        return Err(AppError::msg("Cet événement vient de Google Agenda : supprimez-le dans Google Agenda."));
+    }
     Ok(())
 }
 

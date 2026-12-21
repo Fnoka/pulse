@@ -1,6 +1,7 @@
 import { motion } from "framer-motion";
 import { Activity, Briefcase, CalendarDays, Cpu, Home, Minus, Music2, Settings, Square, Wallet, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { useRef } from "react";
 import { isTauri } from "../lib/ipc";
 import { useApp } from "../lib/store";
 import type { PageId } from "../lib/types";
@@ -69,13 +70,38 @@ export function Sidebar() {
   const page = useApp((s) => s.page);
   const setPage = useApp((s) => s.setPage);
   const order = useApp((s) => s.ui.navOrder);
+  const ref = useRef<HTMLElement>(null);
+  const raf = useRef(0);
+  // Halo lumineux qui suit la souris, limité à la barre latérale.
+  const onMove = (e: React.MouseEvent) => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    cancelAnimationFrame(raf.current);
+    raf.current = requestAnimationFrame(() => {
+      el.style.setProperty("--mx", `${x}px`);
+      el.style.setProperty("--my", `${y}px`);
+      el.style.setProperty("--glow", "1");
+    });
+  };
+  const onLeave = () => {
+    cancelAnimationFrame(raf.current);
+    ref.current?.style.setProperty("--glow", "0");
+  };
   return (
     <motion.nav
+      ref={ref}
       className="glass sidebar"
+      onMouseMove={onMove}
+      onMouseLeave={onLeave}
       initial={{ opacity: 0, x: -16 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
     >
+      <i className="sidebar-glow" aria-hidden />
+      <i className="sidebar-rim" aria-hidden />
       {order.map((id) => (
         <NavButton key={id} id={id} active={page === id} onClick={() => setPage(id)} />
       ))}

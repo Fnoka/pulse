@@ -480,6 +480,42 @@ button {
 .sidebar .sep {
   flex: 1;
 }
+.sidebar {
+  --mx: 50%;
+  --my: 50%;
+  --glow: 0;
+}
+.sidebar > .nav-item,
+.sidebar > span {
+  position: relative;
+  z-index: 2;
+}
+/* Halo qui suit la souris (uniquement dans la barre) */
+.sidebar-glow,
+.sidebar-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--glow);
+  transition: opacity 420ms var(--ease);
+}
+.sidebar-glow {
+  z-index: 0;
+  background: radial-gradient(130px circle at var(--mx) var(--my), rgba(var(--accent-rgb), 0.42), rgba(var(--accent-rgb), 0.14) 42%, transparent 72%);
+}
+/* Liseré éclairé là où passe la souris */
+.sidebar-rim {
+  z-index: 1;
+  padding: 1.5px;
+  background: radial-gradient(110px circle at var(--mx) var(--my), rgba(255, 255, 255, 1), rgba(var(--accent-rgb), 0.7) 35%, transparent 70%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+:root[data-theme="light"] .sidebar-rim {
+  background: radial-gradient(90px circle at var(--mx) var(--my), rgba(var(--accent-rgb), 0.9), transparent 70%);
+}
 
 /* ---------- Infobulle ---------- */
 .tip {

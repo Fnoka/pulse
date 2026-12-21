@@ -477,7 +477,7 @@ export default function Finances() {
       <div className="page-head">
         <div>
           <h1>Finances</h1>
-          <div className="sub">Saisie manuelle et import CSV · indépendant de l'activité professionnelle</div>
+          <div className="sub">Chaque euro à sa place, chaque mois sous contrôle.</div>
         </div>
         <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
           <div className="row glass" style={{ padding: "3px", borderRadius: 13, gap: 2 }}>
