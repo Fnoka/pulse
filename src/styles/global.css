@@ -1222,7 +1222,7 @@ code {
 }
 
 /* ---------- Lancement ----------
-   Chronologie (ms) : trait 100→1250 · logo 700 · nom 980 · second battement 1950 · ouverture 2200→2950.
+   Chronologie (ms) : trait 150→1950 · logo 1080 · nom 1500 · second battement 3200 · ouverture 3650→4800.
    À garder accordée avec REVEAL_MS / FADE_MS dans components/Splash.tsx.
    Fond toujours sombre : il prolonge la couleur native de la fenêtre (tauri.conf.json), sans flash. */
 .splash {
@@ -1249,10 +1249,10 @@ code {
 }
 .splash.play .splash-veil,
 .splash.reveal .splash-veil {
-  animation: splash-out 700ms cubic-bezier(0.4, 0, 0.2, 1) 2250ms both;
+  animation: splash-out 1050ms cubic-bezier(0.4, 0, 0.2, 1) 3700ms both;
 }
 .splash-stage {
-  animation: splash-leave 600ms cubic-bezier(0.5, 0, 0.3, 1) 2150ms both;
+  animation: splash-leave 950ms cubic-bezier(0.5, 0, 0.3, 1) 3600ms both;
 }
 .splash-halo {
   position: absolute;
@@ -1263,7 +1263,7 @@ code {
   margin: -450px 0 0 -450px;
   border-radius: 50%;
   background: radial-gradient(closest-side, rgba(var(--accent-rgb), 0.2), rgba(var(--accent-rgb), 0.1) 28%, rgba(var(--accent-rgb), 0.035) 60%, transparent);
-  animation: splash-halo 2300ms var(--ease) 350ms both;
+  animation: splash-halo 3500ms var(--ease) 550ms both;
 }
 .splash-ring {
   position: absolute;
@@ -1275,15 +1275,15 @@ code {
   border-radius: 50%;
   border: 1.5px solid rgba(var(--accent-rgb), 0.55);
   opacity: 0;
-  animation: splash-ring 1300ms cubic-bezier(0.16, 0.8, 0.3, 1) 720ms forwards;
+  animation: splash-ring 2000ms cubic-bezier(0.16, 0.8, 0.3, 1) 1110ms forwards;
 }
 .splash-ring.two {
-  animation-duration: 1000ms;
-  animation-delay: 1950ms;
+  animation-duration: 1500ms;
+  animation-delay: 3270ms;
 }
 .splash-mark {
   position: relative;
-  animation: splash-beat 520ms ease-in-out 1900ms both;
+  animation: splash-beat 760ms ease-in-out 3200ms both;
 }
 .splash-mark svg {
   display: block;
@@ -1298,22 +1298,22 @@ code {
   inset: 0;
 }
 .splash-trace {
-  animation: splash-out 600ms ease 1050ms both;
+  animation: splash-out 900ms ease 1700ms both;
 }
 .splash-trace .trail {
   stroke-width: 7;
   stroke-dasharray: 1 1;
-  animation: splash-trail 1150ms cubic-bezier(0.45, 0.1, 0.45, 0.95) 100ms both;
+  animation: splash-trail 1800ms cubic-bezier(0.45, 0.1, 0.45, 0.95) 150ms both;
 }
 .splash-trace .comet {
   stroke-dasharray: var(--len) 2px;
-  animation: splash-comet 1150ms cubic-bezier(0.45, 0.1, 0.45, 0.95) 100ms both;
+  animation: splash-comet 1800ms cubic-bezier(0.45, 0.1, 0.45, 0.95) 150ms both;
 }
 .splash-glyph path {
   stroke-width: 34;
 }
 .splash-glyph {
-  animation: splash-glyph 800ms var(--ease) 700ms both;
+  animation: splash-glyph 1200ms var(--ease) 1080ms both;
 }
 .splash-glow path {
   stroke: var(--accent);
@@ -1321,7 +1321,7 @@ code {
 }
 .splash-glow {
   filter: blur(16px);
-  animation: splash-glow 1600ms ease-out 680ms both;
+  animation: splash-glow 2400ms ease-out 1050ms both;
 }
 .splash-word {
   display: flex;
@@ -1332,7 +1332,7 @@ code {
   line-height: 1;
 }
 .splash-word span {
-  animation: splash-letter 750ms var(--ease) both;
+  animation: splash-letter 1100ms var(--ease) both;
 }
 /* Passer l'animation (clic, Échap, Entrée, Espace) : fondu court. */
 .splash.skipped {

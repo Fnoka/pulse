@@ -9,8 +9,8 @@ import { isTauri } from "../lib/ipc";
  * opacity / transform : elle reste fluide pendant que React monte l'interface en dessous.
  * Les durées ci-dessous doivent rester accordées à celles du CSS.
  */
-const REVEAL_MS = { full: 2200, reduced: 900 };
-const FADE_MS = { full: 750, reduced: 400 };
+const REVEAL_MS = { full: 3650, reduced: 1400 };
+const FADE_MS = { full: 1150, reduced: 400 };
 const SKIP_MS = 260;
 
 /** wait : fenêtre pas encore affichée · play : animation · reveal : l'app apparaît dessous · done : retirée */
@@ -141,7 +141,7 @@ export function Splash({ phase, skipped }: { phase: IntroPhase; skipped: boolean
           </div>
           <div className="splash-word" aria-hidden>
             {[..."PULSE"].map((c, i) => (
-              <span key={i} style={{ animationDelay: `${980 + i * 65}ms` }}>
+              <span key={i} style={{ animationDelay: `${1500 + i * 100}ms` }}>
                 {c}
               </span>
             ))}
