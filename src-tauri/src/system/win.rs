@@ -29,6 +29,7 @@ struct Adapter {
 pub struct Sample {
     pub cpu_performance_pct: Option<f64>,
     pub gpus: Vec<GpuInfo>,
+    pub gpu_by_pid: HashMap<u32, f32>,
 }
 
 pub struct Collector {
@@ -191,6 +192,7 @@ impl Collector {
     pub fn sample(&mut self) -> Sample {
         let mut cpu_performance_pct = None;
         let mut usage_by_luid: HashMap<String, f64> = HashMap::new();
+        let mut by_pid_engine: HashMap<(u32, String), f64> = HashMap::new();
         let mut mem_by_luid: HashMap<String, f64> = HashMap::new();
         unsafe {
             if let Some(q) = self.query {
@@ -206,6 +208,9 @@ impl Collector {
                             let Some(lpos) = lname.find("luid_") else { continue };
                             let luid: String = lname[lpos..].splitn(4, '_').take(3).collect::<Vec<_>>().join("_");
                             let engtype = lname.rsplit("engtype_").next().unwrap_or("").to_string();
+                            if let Some(pid) = lname.strip_prefix("pid_").and_then(|r| r.split('_').next()).and_then(|p| p.parse().ok()) {
+                                *by_pid_engine.entry((pid, engtype.clone())).or_default() += v;
+                            }
                             *per_engine.entry(format!("{luid}|{engtype}")).or_default() += v;
                         }
                         for (k, v) in per_engine {
@@ -246,7 +251,13 @@ impl Collector {
                 }
             })
             .collect();
-        Sample { cpu_performance_pct, gpus }
+        // Comme le Gestionnaire des tâches : le moteur le plus sollicité (3D, vidéo…) fait foi.
+        let mut gpu_by_pid: HashMap<u32, f32> = HashMap::new();
+        for ((pid, _), v) in by_pid_engine {
+            let e = gpu_by_pid.entry(pid).or_insert(0.0);
+            *e = e.max(v.clamp(0.0, 100.0) as f32);
+        }
+        Sample { cpu_performance_pct, gpus, gpu_by_pid }
     }
 }
 

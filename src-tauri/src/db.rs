@@ -44,6 +44,23 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX IF NOT EXISTS idx_events_start ON events(start);
     "#,
+    // v2 : sessions de jeu
+    r#"
+    CREATE TABLE IF NOT EXISTS game_sessions (
+        id            TEXT PRIMARY KEY,
+        path          TEXT NOT NULL,
+        name          TEXT NOT NULL,
+        started_at    INTEGER NOT NULL,
+        duration_secs INTEGER NOT NULL,
+        cpu_avg       REAL,
+        cpu_temp_max  REAL,
+        gpu_avg       REAL,
+        gpu_temp_max  REAL,
+        ram_max       INTEGER,
+        vram_max      INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_games_start ON game_sessions(started_at);
+    "#,
 ];
 
 impl Db {

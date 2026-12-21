@@ -59,7 +59,7 @@ export default function Settings() {
   const [info, setInfo] = useState<Record<string, string> | null>(null);
   const [glass, setGlass] = useState(ui.glass);
   const [scale, setScale] = useState(ui.scale);
-  const [confirm, setConfirm] = useState<null | "shopify" | "finances" | "imported" | "agenda" | "ui">(null);
+  const [confirm, setConfirm] = useState<null | "shopify" | "finances" | "imported" | "agenda" | "games" | "ui">(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 3 } }));
 
   useEffect(() => {
@@ -130,6 +130,9 @@ export default function Settings() {
         const n = await invoke<number>("finance_delete_imported");
         notify("finance");
         toast(`${n} transaction(s) importée(s) supprimée(s)`, "ok");
+      } else if (what === "games") {
+        await invoke("data_reset", { scope: what });
+        toast("Sessions de jeu effacées", "ok");
       } else if (what === "finances" || what === "agenda") {
         await invoke("data_reset", { scope: what });
         notify(what === "finances" ? "finance" : "agenda");
@@ -321,7 +324,10 @@ export default function Settings() {
                 ]}
               />
             </Row>
-            <Row label="Notifications" hint="Rappels de l'agenda">
+            <Row label="Mode jeu" hint="Repère les jeux en plein écran, mesure la partie et reporte les mises à jour automatiques">
+              <Switch on={ui.gameMode} onChange={set("gameMode")} />
+            </Row>
+            <Row label="Notifications" hint="Rappels de l'agenda, bilan des parties, mises à jour">
               <div className="row">
                 <button className="btn sm ghost" onClick={testNotification} disabled={!isTauri}>
                   <Bell size={13} /> Tester
@@ -398,6 +404,11 @@ export default function Settings() {
                 Effacer
               </button>
             </Row>
+            <Row label="Effacer les sessions de jeu">
+              <button className="btn sm danger" onClick={() => setConfirm("games")}>
+                Effacer
+              </button>
+            </Row>
           </Glass>
 
           <Glass delay={0.16}>
@@ -423,6 +434,8 @@ export default function Settings() {
                 ? "Supprimer toutes les transactions importées depuis des fichiers CSV ? Vos saisies manuelles sont conservées."
                 : confirm === "agenda"
                 ? "Effacer tous les événements de l'agenda ?"
+                : confirm === "games"
+                ? "Effacer tout l'historique du mode jeu ?"
                 : "Revenir à l'apparence et à la disposition par défaut ?"
         }
         danger={confirm !== "ui"}

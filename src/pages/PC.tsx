@@ -1,5 +1,7 @@
 import { Clock, Cpu, Gauge, HardDrive, MemoryStick, MonitorSmartphone, Network, Thermometer } from "lucide-react";
 import { AreaChart, Legend, Ring } from "../components/charts";
+import { GameMode } from "../components/GameMode";
+import { TopApps } from "../components/TopApps";
 import { Banner, CardTitle, Glass, Tip } from "../components/ui";
 import { bytes, duration, speed } from "../lib/format";
 import { useLive } from "../lib/store";
@@ -195,8 +197,11 @@ export default function PC() {
           </div>
         </Glass>
 
+        <TopApps delay={0.2} />
+        <GameMode delay={0.25} />
+
         {/* Stockage */}
-        <Glass className="span-2" delay={0.2}>
+        <Glass className="span-2" delay={0.3}>
           <CardTitle icon={<HardDrive size={15} />}>Stockage</CardTitle>
           <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "1rem" }}>
             {s.disks.map((d) => {

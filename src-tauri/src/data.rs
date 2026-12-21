@@ -47,6 +47,7 @@ pub fn data_export(db: State<'_, Db>, path: String) -> AppResult<()> {
         "transactions": dump_table(&conn, "SELECT * FROM transactions")?,
         "budgets": dump_table(&conn, "SELECT * FROM budgets")?,
         "events": dump_table(&conn, "SELECT * FROM events")?,
+        "gameSessions": dump_table(&conn, "SELECT * FROM game_sessions")?,
     });
     std::fs::write(path, serde_json::to_vec_pretty(&backup)?)?;
     Ok(())
@@ -88,6 +89,16 @@ pub fn data_import(db: State<'_, Db>, path: String) -> AppResult<Value> {
                     o["all_day"].as_i64().unwrap_or(0), o["reminder_minutes"].as_i64(), s(&o, "source"), o["external_id"].as_str(), s(&o, "created_at")],
         )?;
     }
+    // Absent des sauvegardes antérieures à la 0.5.0.
+    for o in v["gameSessions"].as_array().cloned().unwrap_or_default() {
+        tx.execute(
+            "INSERT OR IGNORE INTO game_sessions(id, path, name, started_at, duration_secs, cpu_avg, cpu_temp_max, gpu_avg, gpu_temp_max, ram_max, vram_max)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![s(&o, "id"), s(&o, "path"), s(&o, "name"), o["started_at"].as_i64().unwrap_or(0), o["duration_secs"].as_i64().unwrap_or(0),
+                    o["cpu_avg"].as_f64(), o["cpu_temp_max"].as_f64(), o["gpu_avg"].as_f64(), o["gpu_temp_max"].as_f64(),
+                    o["ram_max"].as_i64(), o["vram_max"].as_i64()],
+        )?;
+    }
     tx.commit()?;
     Ok(json!({ "transactions": counts.0, "budgets": counts.1, "events": counts.2 }))
 }
@@ -97,6 +108,7 @@ pub fn data_reset(db: State<'_, Db>, scope: String) -> AppResult<()> {
     let conn = db.0.lock();
     match scope.as_str() {
         "finances" => conn.execute_batch("DELETE FROM transactions; DELETE FROM budgets; DELETE FROM settings WHERE key = 'finance.opening';")?,
+        "games" => conn.execute_batch("DELETE FROM game_sessions;")?,
         "agenda" => conn.execute_batch("DELETE FROM events;")?,
         _ => return Err(AppError::msg("Portée inconnue")),
     }

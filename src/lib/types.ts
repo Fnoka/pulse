@@ -49,6 +49,41 @@ export interface Snapshot {
   sensors: { source: "librehardwaremonitor" | "none" | "unsupported"; message: string };
 }
 
+export interface AppUsage {
+  id: string;
+  name: string;
+  processes: number;
+  cpu: number;
+  memory: number;
+  gpu: number | null;
+  closable: boolean;
+}
+export interface AppsReport {
+  cpu: AppUsage[];
+  memory: AppUsage[];
+  gpu: AppUsage[];
+}
+export interface GameSession {
+  id: string;
+  path: string;
+  name: string;
+  startedAt: number;
+  durationSecs: number;
+  cpuAvg: number | null;
+  cpuTempMax: number | null;
+  gpuAvg: number | null;
+  gpuTempMax: number | null;
+  ramMax: number | null;
+  vramMax: number | null;
+}
+export interface GamesReport {
+  enabled: boolean;
+  active: GameSession | null;
+  sessions: GameSession[];
+  weekSecs: number;
+  ignored: number;
+}
+
 export interface MediaSession {
   id: string;
   appName: string;

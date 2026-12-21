@@ -4,7 +4,7 @@
  * (développement de l'UI). Il n'est jamais chargé dans l'application de bureau,
  * où toutes les données viennent du backend Rust. Un bandeau le signale à l'écran.
  */
-import type { CalEvent, MediaState, Snapshot, Transaction } from "./types";
+import type { AppUsage, CalEvent, GameSession, MediaState, Snapshot, Transaction } from "./types";
 import { localIso, ymd } from "./format";
 
 const mem: Record<string, unknown> = {};
@@ -105,6 +105,27 @@ function summary(month: string) {
   };
 }
 
+const G = 1024 ** 3;
+let apps: AppUsage[] = [
+  { id: "chrome", name: "Google Chrome", processes: 34, cpu: 6.4, memory: 3.1 * G, gpu: 4.2, closable: true },
+  { id: "game", name: "Hades II", processes: 1, cpu: 21.8, memory: 2.4 * G, gpu: 71, closable: true },
+  { id: "discord", name: "Discord", processes: 6, cpu: 1.2, memory: 0.6 * G, gpu: 0.8, closable: true },
+  { id: "svc", name: "Services Windows", processes: 81, cpu: 0.9, memory: 1.1 * G, gpu: null, closable: false },
+  { id: "pulse", name: "Pulse", processes: 7, cpu: 0.7, memory: 0.4 * G, gpu: 1.9, closable: false },
+  { id: "spotify", name: "Spotify", processes: 5, cpu: 0.4, memory: 0.5 * G, gpu: 0.2, closable: true },
+];
+let asked = "";
+const game = (id: string, name: string, hoursAgo: number, secs: number, gpu: number, gt: number, cpuAvg: number, ct: number): GameSession => ({
+  id, name, path: `C:\\${name}.exe`, startedAt: Date.now() - hoursAgo * 3_600_000, durationSecs: secs, gpuAvg: gpu, gpuTempMax: gt, cpuAvg, cpuTempMax: ct, ramMax: 17.4 * G, vramMax: 6.2 * G,
+});
+let games: GameSession[] = [
+  game("g1", "Hades II", 5, 5040, 72, 66, 31, 68),
+  game("g2", "Cyberpunk 2077", 27, 9360, 97, 81, 58, 79),
+  game("g3", "Rocket League", 52, 2700, 48, 61, 24, 62),
+  game("g4", "Hades II", 76, 3900, 70, 65, 30, 67),
+];
+let ignoredGames = 0;
+
 export async function previewInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   seed();
   await new Promise((r) => setTimeout(r, 120));
@@ -113,6 +134,23 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "settings_get": return (mem[a.key] ?? null) as T;
     case "settings_set": mem[a.key] = a.value; return null as T;
     case "system_snapshot": return snapshot() as T;
+    case "apps_top": {
+      const top = (f: (x: AppUsage) => number) => [...apps].filter((x) => f(x) > 0).sort((x, y) => f(y) - f(x)).slice(0, 5);
+      return { cpu: top((x) => x.cpu), memory: top((x) => x.memory), gpu: top((x) => x.gpu ?? 0) } as T;
+    }
+    case "app_close": {
+      await new Promise((r) => setTimeout(r, 900));
+      if (a.id === "discord" && !a.force && asked !== a.id) { asked = a.id; return true as T; }
+      apps = apps.filter((x) => x.id !== a.id);
+      return false as T;
+    }
+    case "games_state": {
+      const active = new URLSearchParams(location.search).has("jeu") ? game("live", "Hades II", 0.4, 1440, 74, 64, 33, 66) : null;
+      return { enabled: true, active, sessions: games, weekSecs: games.reduce((n, g) => n + g.durationSecs, 0), ignored: ignoredGames } as T;
+    }
+    case "game_delete": games = games.filter((g) => g.id !== a.id); return null as T;
+    case "game_ignore": games = games.filter((g) => g.path !== a.path); ignoredGames++; return null as T;
+    case "game_ignored_reset": ignoredGames = 0; return null as T;
     case "media_state": return media as T;
     case "media_command": return null as T;
     case "finance_summary": return summary(a.month ?? new Date().toISOString().slice(0, 7)) as T;

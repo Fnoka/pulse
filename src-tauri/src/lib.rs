@@ -1,8 +1,11 @@
 mod agenda;
+mod apps;
 mod data;
 mod db;
+mod desktop;
 mod error;
 mod finance;
+mod games;
 mod google;
 mod media;
 mod secrets;
@@ -138,6 +141,8 @@ pub fn run() {
             let database = db::Db::open(&dir.join("pulse.db")).map_err(|e| e.to_string())?;
             app.manage(database);
             app.manage(system::SystemState::new());
+            app.manage(apps::AppsState::new());
+            app.manage(games::GamesState::default());
             app.manage(media::MediaHandle::new());
             app.manage(shopify::ShopifyState::new());
             app.manage(updater::UpdaterState::new(app.package_info().version.to_string()));
@@ -158,6 +163,7 @@ pub fn run() {
             build_tray(&handle)?;
             system::start(handle.clone());
             media::start(handle.clone());
+            games::start(handle.clone());
             agenda::start_reminder_loop(handle.clone());
             updater::start(handle.clone());
             google::start(handle.clone());
@@ -212,6 +218,12 @@ pub fn run() {
             google::google_sync,
             google::google_disconnect,
             system::system_snapshot,
+            apps::apps_top,
+            apps::app_close,
+            games::games_state,
+            games::game_delete,
+            games::game_ignore,
+            games::game_ignored_reset,
             media::media_state,
             media::media_command,
             shopify::shopify_status,

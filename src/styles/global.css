@@ -1446,3 +1446,53 @@ code {
 :root[data-motion="reduced"] .splash .splash-veil {
   animation: none;
 }
+
+/* ---------- PC : applications et mode jeu ---------- */
+.app-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.3rem 0.2rem 0.3rem 0.5rem;
+  border-radius: 12px;
+  transition: background 160ms ease;
+}
+.app-row:hover {
+  background: var(--surface);
+}
+.dot.live {
+  flex-shrink: 0;
+  background: var(--pos);
+  animation: live-dot 2s ease-in-out infinite;
+}
+@keyframes live-dot {
+  50% {
+    opacity: 0.35;
+  }
+}
+.game-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  max-height: 132px;
+  overflow-y: auto;
+}
+.game-list button {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  flex-shrink: 0;
+  padding: 0.42rem 0.6rem;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font-size: 0.8rem;
+  text-align: left;
+  transition: background 160ms ease;
+}
+.game-list button:hover,
+.game-list button.on {
+  background: var(--surface);
+}

@@ -13,6 +13,7 @@ mod win;
 use crate::{db::Db, settings};
 use parking_lot::Mutex;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc,
@@ -135,6 +136,10 @@ pub struct SystemState {
     latest: Mutex<Option<Snapshot>>,
     interval_ms: AtomicU64,
     window_visible: AtomicBool,
+    /// Garder un rythme soutenu même fenêtre cachée (mode jeu).
+    fast: AtomicBool,
+    /// Usage de la carte graphique par processus (0 à 100).
+    gpu_by_pid: Mutex<HashMap<u32, f32>>,
     wake: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
 }
 
@@ -144,6 +149,8 @@ impl SystemState {
             latest: Mutex::new(None),
             interval_ms: AtomicU64::new(1000),
             window_visible: AtomicBool::new(true),
+            fast: AtomicBool::new(false),
+            gpu_by_pid: Mutex::new(HashMap::new()),
             wake: Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
         }
     }
@@ -164,6 +171,21 @@ pub fn set_window_visible(app: &AppHandle, visible: bool) {
 
 pub fn is_window_visible(app: &AppHandle) -> bool {
     app.state::<SystemState>().window_visible.load(Ordering::Relaxed)
+}
+
+pub fn set_fast(app: &AppHandle, fast: bool) {
+    let st = app.state::<SystemState>();
+    if st.fast.swap(fast, Ordering::Relaxed) != fast && fast {
+        st.notify();
+    }
+}
+
+pub fn latest(app: &AppHandle) -> Option<Snapshot> {
+    app.state::<SystemState>().latest.lock().clone()
+}
+
+pub fn gpu_by_pid(app: &AppHandle) -> HashMap<u32, f32> {
+    app.state::<SystemState>().gpu_by_pid.lock().clone()
 }
 
 pub fn on_settings_changed(app: &AppHandle) {
@@ -300,6 +322,7 @@ fn run(app: AppHandle) {
                 cpu.frequency_mhz = Some((base as f64 * perf / 100.0).round() as u64);
             }
             gpus = sample.gpus;
+            *st.gpu_by_pid.lock() = sample.gpu_by_pid;
             // WMI est plus lent : lecture une fois sur deux.
             if tick % 2 == 0 || lhm_reader.last.is_none() {
                 lhm_reader.refresh();
@@ -355,6 +378,8 @@ fn run(app: AppHandle) {
         // Fenêtre cachée (zone de notification) : on ralentit fortement.
         let interval = if st.window_visible.load(Ordering::Relaxed) {
             st.interval_ms.load(Ordering::Relaxed)
+        } else if st.fast.load(Ordering::Relaxed) {
+            3_000
         } else {
             15_000
         };

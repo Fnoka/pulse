@@ -20,6 +20,7 @@ export interface UiSettings {
   navOrder: PageId[];
   businessDemo: boolean;
   autoUpdate: boolean;
+  gameMode: boolean;
 }
 
 export const ACCENTS: { id: string; label: string; hex: string }[] = [
@@ -57,6 +58,7 @@ export const DEFAULT_UI: UiSettings = {
   navOrder: DEFAULT_NAV,
   businessDemo: false,
   autoUpdate: true,
+  gameMode: true,
 };
 
 function hexToRgb(hex: string): string {
