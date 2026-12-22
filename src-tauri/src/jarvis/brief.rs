@@ -172,7 +172,7 @@ pub async fn block(app: &AppHandle) -> AppResult<Block> {
     match next.first() {
         None => b.line("Agenda, 7 prochains jours", "rien de prévu"),
         Some(e) => {
-            coming = Some(format!("Ensuite, {}, {}.", e.title, event_soon(e)));
+            coming = Some(format!("À venir : {}, {}.", e.title, event_soon(e)));
             for e in next.iter().take(3) {
                 b.line(format!("Agenda, {}", event_time(e)), e.title.clone());
             }

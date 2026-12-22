@@ -470,6 +470,9 @@ pub fn computer(s: &system::Snapshot) -> Block {
     }
     b.line("Allumé depuis", duration(s.uptime_secs as i64));
     b.headline = match b.alerts.first() {
+        // Au repos, les chiffres n'apprennent rien : ils sont dans les détails.
+        None if s.gpus.iter().filter_map(|g| g.usage).chain([s.cpu.usage]).all(|u| u < 40.0) => "Tout va bien, il est tranquille.".into(),
+        None if s.gpus.iter().filter_map(|g| g.usage).chain([s.cpu.usage]).any(|u| u >= 85.0) => format!("Il travaille dur : {}.", parts.join(", ")),
         None => format!("Tout va bien : {}.", parts.join(", ")),
         Some(a) => a.clone(),
     };
@@ -562,7 +565,27 @@ fn calendar(db: &Db, p: &Period) -> AppResult<Block> {
     b.headline = match list.first() {
         None => format!("Rien de prévu {}.", p.label),
         Some(e) if list.len() == 1 => format!("{}, {}.", capital(&e.title), event_soon(e)),
-        Some(e) => format!("Vous avez {} choses {}, d'abord {}, {}.", list.len(), p.label, e.title, event_soon(e)),
+        Some(_) => {
+            // « 3 choses demain : Dentiste à 15 h, puis Dîner à 20 h, et une autre. »
+            let told: Vec<String> = list
+                .iter()
+                .take(2)
+                .map(|e| {
+                    let at = NaiveDateTime::parse_from_str(&e.start, "%Y-%m-%dT%H:%M").map(|t| hour(t.time()));
+                    match at {
+                        Ok(h) if p.from == p.to && !e.all_day => format!("{} à {h}", e.title),
+                        _ if p.from == p.to => e.title.clone(),
+                        _ => format!("{}, {}", e.title, event_soon(e)),
+                    }
+                })
+                .collect();
+            let more = match list.len() - told.len() {
+                0 => String::new(),
+                1 => ", et une autre".into(),
+                n => format!(", et {n} autres"),
+            };
+            format!("{} choses {} : {}{more}.", list.len(), p.label, told.join(", puis "))
+        }
     };
     for e in list.iter().take(8) {
         b.line(event_time(e), e.title.clone());
@@ -624,6 +647,24 @@ pub mod tests {
                 gpus: vec![system::GpuInfo { name: "RTX 4060 Ti".into(), usage: Some(4.0), temperature_c: Some(41.0), ..Default::default() }],
                 ..Default::default()
             })),
+            "resume" => {
+                let mut b = Block::new("Résumé");
+                b.headline = "1\u{a0}240,50\u{a0}€ de ventes et 1\u{a0}078,59\u{a0}€ de dépenses ce mois-ci. À venir : Dentiste, demain à 15 h.".into();
+                for (l, v) in [
+                    ("Chiffre d'affaires du mois", "1\u{a0}240,50\u{a0}€ (+12,4\u{a0}% par rapport au mois dernier à la même date)"),
+                    ("Commandes du mois", "18"),
+                    ("Dépenses du mois", "1\u{a0}078,59\u{a0}€ (-3,1\u{a0}% par rapport au mois dernier à la même date, 1\u{a0}113\u{a0}€)"),
+                    ("Solde du compte", "2\u{a0}209,42\u{a0}€"),
+                    ("PC", "processeur à 9\u{a0}%, carte graphique à 4\u{a0}%, mémoire vive à 44\u{a0}%"),
+                    ("Parties, 7 derniers jours", "3 h 45 en 4 parties, la dernière sur Hades II"),
+                    ("Agenda, 23 décembre à 15:00", "Dentiste"),
+                    ("Depuis votre dernier résumé (hier à 18:00)", "2 nouvelles commandes, +84\u{a0}€ de chiffre d'affaires"),
+                ] {
+                    b.line(l, v);
+                }
+                b.alerts.push("Le budget restaurants est dépassé de 14,50\u{a0}€.".into());
+                Ok(b)
+            }
             _ => Ok(Block::missing("Résultat", "Pas de données.")),
         }
     }
@@ -685,6 +726,18 @@ pub mod tests {
         db.0.lock().execute_batch("INSERT INTO budgets VALUES('restaurants', 6000);").unwrap();
         spend(&db, &iso(today), "restaurants", "a", 7_000);
         assert_eq!(ask("budgets").headline, "Restaurants est dépassé de 10\u{a0}€.");
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tells_the_agenda() {
+        let (db, dir) = temp_db();
+        sample(&db);
+        let p = |k: &str| intent::period(k, Local::now().date_naive()).unwrap();
+        assert_eq!(calendar(&db, &p("demain")).unwrap().headline, "2 choses demain : Dentiste à 15 h, puis Dîner avec Sam à 20 h.");
+        assert!(calendar(&db, &p("7_prochains_jours")).unwrap().headline.ends_with(", et une autre."));
+        assert!(calendar(&db, &p("hier")).unwrap().headline.starts_with("Rien de prévu"));
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
     }
