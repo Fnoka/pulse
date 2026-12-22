@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { invoke, listen, errorMessage } from "./ipc";
-import type { MediaState, PageId, Snapshot, UpdateStatus } from "./types";
+import type { MediaState, PageId, SettingsTab, Snapshot, UpdateStatus } from "./types";
 
 export type WidgetId = "revenue" | "expenses" | "balance" | "savings" | "agenda" | "pc" | "media";
 export type MotionMode = "full" | "reduced" | "off";
@@ -100,9 +100,13 @@ interface Toast {
 interface AppStore {
   ready: boolean;
   page: PageId;
+  /** Page quittée pour les Paramètres, où ramène la flèche. */
+  lastPage: PageId;
+  settingsTab: SettingsTab;
   ui: UiSettings;
   toasts: Toast[];
   setPage: (p: PageId) => void;
+  setSettingsTab: (t: SettingsTab) => void;
   load: () => Promise<void>;
   updateUi: (patch: Partial<UiSettings>) => void;
   toast: (text: string, kind?: Toast["kind"]) => void;
@@ -115,9 +119,12 @@ let toastId = 0;
 export const useApp = create<AppStore>((set, get) => ({
   ready: false,
   page: "home",
+  lastPage: "home",
+  settingsTab: "look",
   ui: DEFAULT_UI,
   toasts: [],
-  setPage: (page) => set({ page }),
+  setPage: (page) => set((s) => ({ page, lastPage: page === "settings" && s.page !== "settings" ? s.page : s.lastPage })),
+  setSettingsTab: (settingsTab) => set({ settingsTab }),
   load: async () => {
     try {
       const raw = await invoke<Partial<UiSettings> | null>("settings_get", { key: "ui" });

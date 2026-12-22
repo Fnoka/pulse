@@ -1,10 +1,10 @@
 import { motion } from "framer-motion";
-import { Activity, Briefcase, CalendarDays, Cpu, Home, Maximize2, Minimize2, Minus, Music2, Settings, Wallet, X } from "lucide-react";
+import { Activity, ArrowLeft, Briefcase, CalendarDays, CloudDownload, Cpu, Database, Home, Info, LayoutGrid, Maximize2, Minimize2, Minus, Music2, Palette, Plug, Power, Settings, Wallet, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "../lib/ipc";
 import { useApp } from "../lib/store";
-import type { PageId } from "../lib/types";
+import type { PageId, SettingsTab } from "../lib/types";
 import { Tip } from "./ui";
 
 export const PAGES: Record<PageId, { label: string; icon: LucideIcon }> = {
@@ -15,6 +15,17 @@ export const PAGES: Record<PageId, { label: string; icon: LucideIcon }> = {
   pc: { label: "PC", icon: Cpu },
   media: { label: "Média", icon: Music2 },
   settings: { label: "Paramètres", icon: Settings },
+};
+
+export const SETTINGS_TABS: Record<SettingsTab, { label: string; hint: string; icon: LucideIcon }> = {
+  look: { label: "Apparence", hint: "Thème, couleurs, animations et prénom", icon: Palette },
+  home: { label: "Accueil et navigation", hint: "Cartes affichées et ordre des pages", icon: LayoutGrid },
+  jarvis: { label: "Jarvis", hint: "L'assistant, son IA locale et Claude en renfort", icon: Activity },
+  links: { label: "Connexions", hint: "Shopify, banque, Google Agenda et capteurs", icon: Plug },
+  system: { label: "Système", hint: "Démarrage, notifications et mode jeu", icon: Power },
+  updates: { label: "Mises à jour", hint: "Version installée et installation automatique", icon: CloudDownload },
+  data: { label: "Données", hint: "Sauvegarde, restauration et effacement", icon: Database },
+  about: { label: "À propos", hint: "Informations techniques", icon: Info },
 };
 
 type AppWindow = import("@tauri-apps/api/window").Window;
@@ -130,6 +141,30 @@ function NavButton({ id, active, onClick }: { id: PageId; active: boolean; onCli
   );
 }
 
+/** Sous-catégories des Paramètres : elles remplacent les pages dans la barre latérale. */
+function SettingsNav() {
+  const tab = useApp((s) => s.settingsTab);
+  const setTab = useApp((s) => s.setSettingsTab);
+  const back = useApp((s) => s.lastPage);
+  const setPage = useApp((s) => s.setPage);
+  return (
+    <motion.div className="settings-nav" initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}>
+      <button className="settings-back" onClick={() => setPage(back)} aria-label={`Retour : ${PAGES[back].label}`}>
+        <ArrowLeft size={17} /> Paramètres
+      </button>
+      {(Object.keys(SETTINGS_TABS) as SettingsTab[]).map((id) => {
+        const { label, icon: Icon } = SETTINGS_TABS[id];
+        return (
+          <button key={id} className={`settings-tab ${tab === id ? "active" : ""}`} onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined}>
+            {tab === id && <motion.i className="nav-pill" layoutId="settings-pill" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+            <Icon size={17} strokeWidth={1.9} /> <span className="ellipsis">{label}</span>
+          </button>
+        );
+      })}
+    </motion.div>
+  );
+}
+
 export function Sidebar() {
   const page = useApp((s) => s.page);
   const setPage = useApp((s) => s.setPage);
@@ -157,7 +192,7 @@ export function Sidebar() {
   return (
     <motion.nav
       ref={ref}
-      className="glass sidebar"
+      className={`glass sidebar ${page === "settings" ? "wide" : ""}`}
       onMouseMove={onMove}
       onMouseLeave={onLeave}
       initial={{ opacity: 0, x: -16 }}
@@ -166,11 +201,17 @@ export function Sidebar() {
     >
       <i className="sidebar-glow" aria-hidden />
       <i className="sidebar-rim" aria-hidden />
-      {order.map((id) => (
-        <NavButton key={id} id={id} active={page === id} onClick={() => setPage(id)} />
-      ))}
-      <div className="sep" />
-      <NavButton id="settings" active={page === "settings"} onClick={() => setPage("settings")} />
+      {page === "settings" ? (
+        <SettingsNav />
+      ) : (
+        <>
+          {order.map((id) => (
+            <NavButton key={id} id={id} active={page === id} onClick={() => setPage(id)} />
+          ))}
+          <div className="sep" />
+          <NavButton id="settings" active={false} onClick={() => setPage("settings")} />
+        </>
+      )}
     </motion.nav>
   );
 }

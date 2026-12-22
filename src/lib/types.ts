@@ -1,3 +1,5 @@
+/** Sous-catégories des Paramètres, affichées dans la barre latérale. */
+export type SettingsTab = "look" | "home" | "jarvis" | "links" | "system" | "updates" | "data" | "about";
 export type PageId = "home" | "business" | "finances" | "agenda" | "pc" | "media" | "settings";
 
 export interface CpuInfo {

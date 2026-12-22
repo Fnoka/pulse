@@ -1,4 +1,4 @@
-import { Activity, CircleCheck, Download, RefreshCw, Trash2 } from "lucide-react";
+import { Activity, CircleCheck, Download, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, invoke, isTauri, listen, openExternal } from "../lib/ipc";
 import { useApp } from "../lib/store";
@@ -95,8 +95,9 @@ function ClaudeRows({ status, onChange }: { status: JarvisStatus; onChange: () =
   };
 
   return (
-    <>
-      <Row label="Claude en renfort" hint="Pour les questions difficiles. Avant chaque envoi, vous voyez le texte exact et pouvez en retirer des lignes">
+    <Glass delay={0.05}>
+      <CardTitle icon={<Sparkles size={15} />}>Claude en renfort</CardTitle>
+      <Row label="Activer Claude" hint="Pour les questions difficiles. Avant chaque envoi, vous voyez le texte exact et pouvez en retirer des lignes">
         <Switch on={config.enabled} onChange={(enabled) => (hasKey ? run("jarvis_claude_configure", { value: { ...config, enabled } }) : toast("Enregistrez d'abord votre clé Claude", "info"))} label="Claude en renfort" />
       </Row>
       <Row
@@ -123,12 +124,12 @@ function ClaudeRows({ status, onChange }: { status: JarvisStatus; onChange: () =
           </select>
         </Row>
       )}
-    </>
+    </Glass>
   );
 }
 
 /** Réglages de Jarvis : raccourci, modèle local, test. */
-export function JarvisSettings({ delay = 0 }: { delay?: number }) {
+export function JarvisSettings() {
   const { toast, fail } = useApp();
   const [s, setS] = useState<JarvisStatus | null>(null);
   const [testing, setTesting] = useState(false);
@@ -190,9 +191,10 @@ export function JarvisSettings({ delay = 0 }: { delay?: number }) {
   const chosen = usable.some((m) => m.name === s.config.model) ? s.config.model : "";
 
   return (
-    <Glass delay={delay}>
+    <>
+    <Glass>
       <CardTitle icon={<Activity size={15} />} right={<button className="btn ghost sm" disabled={!isTauri || !s.config.enabled} onClick={() => invoke("jarvis_open").catch(fail)}>Ouvrir la barre</button>}>
-        Jarvis
+        Assistant
       </CardTitle>
       <Row label="Assistant activé" hint="Il lit vos données pour répondre, sans jamais rien modifier">
         <Switch on={s.config.enabled} onChange={(v) => change({ enabled: v })} label="Assistant activé" />
@@ -243,7 +245,8 @@ export function JarvisSettings({ delay = 0 }: { delay?: number }) {
           </Banner>
         </div>
       )}
-      <ClaudeRows status={s} onChange={load} />
     </Glass>
+    <ClaudeRows status={s} onChange={load} />
+    </>
   );
 }
