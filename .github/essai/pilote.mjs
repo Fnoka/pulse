@@ -4,13 +4,21 @@ import { execSync } from "node:child_process";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const alive = () => execSync('tasklist /FI "IMAGENAME eq pulse.exe" /NH').toString().toLowerCase().includes("pulse.exe");
-let page;
-for (let i = 0; i < 40 && !page; i++) {
+let page, last = "";
+for (let i = 0; i < 25 && !page; i++) {
   await wait(1000);
   try {
     const b = await chromium.connectOverCDP("http://127.0.0.1:9222");
     page = b.contexts().flatMap((c) => c.pages()).find((p) => !p.url().includes("jarvis"));
-  } catch {}
+    if (!page) last = "connecté, pages : " + b.contexts().flatMap((c) => c.pages()).map((p) => p.url()).join(" ");
+  } catch (e) {
+    last = e.message;
+  }
+}
+if (!page) {
+  console.log(last);
+  console.log(await fetch("http://127.0.0.1:9222/json").then((r) => r.text(), String));
+  console.log(execSync(`powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name='msedgewebview2.exe'\\" | Select-Object -First 1 -ExpandProperty CommandLine"`).toString());
 }
 if (!page) throw new Error("Fenêtre introuvable, application " + (alive() ? "ouverte" : "FERMÉE"));
 page.setDefaultTimeout(15000);

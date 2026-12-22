@@ -31,6 +31,9 @@ jobs:
           npm install --no-save --prefix .github/essai playwright-core 2>&1 | Select-Object -Last 1
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
           $env:RUST_BACKTRACE = "1"
+          $reg = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+          New-Item $reg -Force | Out-Null
+          Set-ItemProperty $reg "pulse.exe" "--remote-debugging-port=9222 --remote-allow-origins=*"
           Start-Process $exe -RedirectStandardError err.txt -RedirectStandardOutput out.txt
           node .github/essai/pilote.mjs
           $code = $LASTEXITCODE
