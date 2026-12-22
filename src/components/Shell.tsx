@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { Activity, ArrowLeft, Briefcase, CalendarDays, CloudDownload, Cpu, Database, Home, Info, LayoutGrid, Maximize2, Mic, Minimize2, Minus, Music2, Palette, Plug, Power, Settings, Wallet, X } from "lucide-react";
+import { Activity, ArrowLeft, Briefcase, CalendarDays, CloudDownload, Cpu, Database, Gauge, Home, Info, LayoutGrid, Maximize2, Mic, Minimize2, Minus, Music2, Palette, Plug, Power, Settings, Wallet, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "../lib/ipc";
@@ -13,6 +13,7 @@ export const PAGES: Record<PageId, { label: string; icon: LucideIcon }> = {
   finances: { label: "Finances", icon: Wallet },
   agenda: { label: "Agenda", icon: CalendarDays },
   pc: { label: "PC", icon: Cpu },
+  optimize: { label: "Optimisation", icon: Gauge },
   media: { label: "Média", icon: Music2 },
   settings: { label: "Paramètres", icon: Settings },
 };

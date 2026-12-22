@@ -1,8 +1,8 @@
-import { Activity, CircleCheck, Download, RefreshCw, Sparkles, Trash2, Wand2 } from "lucide-react";
+import { Activity, AppWindow, CircleCheck, Download, Plus, RefreshCw, Sparkles, Trash2, Wand2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, invoke, isTauri, listen, openExternal } from "../lib/ipc";
 import { useApp } from "../lib/store";
-import type { JarvisStatus } from "../lib/types";
+import type { JarvisStatus, LauncherConfig, LauncherStatus } from "../lib/types";
 import { Banner, CardTitle, Glass, Switch } from "./ui";
 
 interface TestResult {
@@ -57,6 +57,70 @@ function Shortcut({ value, onChange }: { value: string; onChange: (v: string) =>
     <button className="btn sm num" onClick={() => setListening(!listening)} style={{ minWidth: 110 }}>
       {listening ? "Appuyez sur les touches…" : pretty(value)}
     </button>
+  );
+}
+
+/** Ouverture d'applications, de jeux et de sites. */
+function Launcher() {
+  const { toast, fail } = useApp();
+  const [s, setS] = useState<LauncherStatus | null>(null);
+  const [site, setSite] = useState({ name: "", url: "" });
+  const [reading, setReading] = useState(false);
+  const load = useCallback(() => invoke<LauncherStatus>("launcher_status").then(setS).catch(fail), [fail]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  if (!s) return null;
+
+  const save = async (config: LauncherConfig) => {
+    try {
+      await invoke("launcher_configure", { value: config });
+      await load();
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+  };
+  const add = async () => {
+    if (await save({ ...s.config, sites: [...s.config.sites, site] })) {
+      toast(`Dites « ouvre ${site.name.trim()} »`, "ok");
+      setSite({ name: "", url: "" });
+    }
+  };
+  const refresh = async () => {
+    setReading(true);
+    await invoke("launcher_refresh").catch(fail);
+    await load();
+    setReading(false);
+  };
+
+  return (
+    <Glass delay={0.05}>
+      <CardTitle icon={<AppWindow size={15} />}>Applications, jeux et sites</CardTitle>
+      <Row label="Navigateur" hint="Celui que Jarvis utilise pour ouvrir un site">
+        <select className="input" style={{ width: 200, height: "1.95rem", padding: "0 0.6rem", fontSize: "0.8rem" }} value={s.browsers.some((b) => b.id === s.config.browser) ? s.config.browser : ""} onChange={(e) => save({ ...s.config, browser: e.target.value })} aria-label="Navigateur">
+          <option value="">Celui de Windows</option>
+          {s.browsers.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+        </select>
+      </Row>
+      <Row label="Applications connues" hint={s.apps ? `${s.apps} trouvées sur ce PC, dont ${s.games} ${s.games > 1 ? "jeux" : "jeu"} Steam` : "La liste se remplit peu après le démarrage de Pulse"}>
+        <button className="btn sm" onClick={refresh} disabled={reading}><RefreshCw size={13} /> {reading ? "Lecture…" : "Actualiser"}</button>
+      </Row>
+      {s.config.sites.map((x, i) => (
+        <Row key={x.name + i} label={x.name} hint={x.url}>
+          <button className="btn ghost sm icon-btn" aria-label={`Retirer ${x.name}`} onClick={() => save({ ...s.config, sites: s.config.sites.filter((_, k) => k !== i) })}><Trash2 size={13} /></button>
+        </Row>
+      ))}
+      <form className="row" style={{ gap: 8, marginTop: 12 }} onSubmit={(e) => { e.preventDefault(); add(); }}>
+        <input className="input" style={{ width: 170, height: "1.95rem", fontSize: "0.8rem" }} placeholder="Nom, ex. ma boutique" value={site.name} onChange={(e) => setSite({ ...site, name: e.target.value })} aria-label="Nom du site" />
+        <input className="input" style={{ flex: 1, height: "1.95rem", fontSize: "0.8rem" }} placeholder="Adresse, ex. maboutique.fr" value={site.url} onChange={(e) => setSite({ ...site, url: e.target.value })} aria-label="Adresse du site" />
+        <button className="btn sm" disabled={!site.name.trim() || !site.url.trim()}><Plus size={13} /> Ajouter</button>
+      </form>
+      <div className="faint" style={{ fontSize: "0.77rem", lineHeight: 1.5, marginTop: 10 }}>
+        Les sites courants sont déjà connus. Pour un nom inconnu, Jarvis ouvre une recherche.
+      </div>
+    </Glass>
   );
 }
 
@@ -256,7 +320,9 @@ export function JarvisSettings() {
           ["Supprimer", "Supprime la dépense Sushi"],
           ["Budgets", "Mets le budget restaurants à 150 €"],
           ["Réglages", "Mets le thème clair, désactive les notifications"],
-          ["Musique", "Musique suivante, baisse le son"],
+          ["Musique", "Éteins la musique, c'est trop fort"],
+          ["Applications et jeux", "Ouvre Discord, lance Rocket League"],
+          ["Internet", "Va sur YouTube, cherche une recette sur internet"],
           ["Revenir en arrière", "Annule"],
         ].map(([k, v]) => (
           <div key={k}>
@@ -265,9 +331,10 @@ export function JarvisSettings() {
         ))}
       </div>
       <div className="faint" style={{ fontSize: "0.77rem", lineHeight: 1.5, marginTop: 12 }}>
-        Vos données ne changent qu'après votre validation, et une suppression demande toujours un clic. L'IA ne peut rien valider elle-même. Les événements de Google Agenda se modifient dans Google Agenda.
+        Ce sont des exemples : dites-le avec vos mots. Vos données ne changent qu'après votre validation, et une suppression demande toujours un clic. L'IA ne peut rien valider elle-même. Les événements de Google Agenda se modifient dans Google Agenda.
       </div>
     </Glass>
+    <Launcher />
     <ClaudeRows status={s} onChange={load} />
     </>
   );

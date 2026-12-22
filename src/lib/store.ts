@@ -41,7 +41,7 @@ export const DEFAULT_WIDGETS: UiSettings["widgets"] = [
   { id: "pc", visible: true },
   { id: "media", visible: true },
 ];
-export const DEFAULT_NAV: PageId[] = ["home", "business", "finances", "agenda", "pc", "media"];
+export const DEFAULT_NAV: PageId[] = ["home", "business", "finances", "agenda", "pc", "optimize", "media"];
 
 export const DEFAULT_UI: UiSettings = {
   theme: "dark",
@@ -86,7 +86,10 @@ function normalize(raw: Partial<UiSettings> | null): UiSettings {
   for (const w of DEFAULT_WIDGETS) if (!widgets.find((x) => x.id === w.id)) widgets.push(w);
   s.widgets = widgets;
   const nav = (s.navOrder ?? []).filter((p) => DEFAULT_NAV.includes(p));
-  for (const p of DEFAULT_NAV) if (!nav.includes(p)) nav.push(p);
+  // Une nouvelle page prend sa place habituelle, sans déranger l'ordre choisi.
+  DEFAULT_NAV.forEach((p, i) => {
+    if (!nav.includes(p)) nav.splice(i === 0 ? 0 : nav.indexOf(DEFAULT_NAV[i - 1]) + 1, 0, p);
+  });
   s.navOrder = nav;
   return s;
 }

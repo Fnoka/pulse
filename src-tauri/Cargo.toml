@@ -47,7 +47,6 @@ bzip2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
-wmi = "0.14"
 windows = { version = "0.58", features = [
   "Foundation",
   "Foundation_Collections",
@@ -69,6 +68,10 @@ windows = { version = "0.58", features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_Storage_FileSystem",
   "Win32_Graphics_Dwm",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_System_Power",
+  "Win32_System_Registry",
+  "Win32_UI_Shell",
 ] }
 winreg = "0.55"
 

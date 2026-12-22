@@ -691,6 +691,7 @@ fn page(p: &str) -> Option<&'static str> {
         ("agenda", &["agenda", "planning", "calendrier"]),
         ("pc", &["pc"]),
         ("media", &["media", "musique"]),
+        ("optimize", &["optimisation", "nettoyage"]),
         ("settings", &["parametres", "reglages"]),
     ];
     PAGES.iter().find(|(_, k)| is(p, k)).map(|(id, _)| *id)

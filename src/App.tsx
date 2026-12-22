@@ -15,6 +15,7 @@ const loaders = {
   finances: () => import("./pages/Finances"),
   agenda: () => import("./pages/Agenda"),
   pc: () => import("./pages/PC"),
+  optimize: () => import("./pages/Optimize"),
   media: () => import("./pages/Media"),
   settings: () => import("./pages/Settings"),
 };
@@ -22,6 +23,7 @@ const Business = lazy(loaders.business);
 const Finances = lazy(loaders.finances);
 const Agenda = lazy(loaders.agenda);
 const PC = lazy(loaders.pc);
+const Optimize = lazy(loaders.optimize);
 const Media = lazy(loaders.media);
 const Settings = lazy(loaders.settings);
 
@@ -31,6 +33,7 @@ const VIEWS: Record<PageId, React.ComponentType> = {
   finances: Finances,
   agenda: Agenda,
   pc: PC,
+  optimize: Optimize,
   media: Media,
   settings: Settings,
 };
@@ -65,7 +68,7 @@ export default function App() {
     if (intro.phase === "done") Object.values(loaders).forEach((f) => f().catch(() => {}));
   }, [intro.phase]);
 
-  // Raccourcis clavier : Ctrl+1…7 pour naviguer.
+  // Raccourcis clavier : Ctrl+1…8 pour naviguer.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.shiftKey) return;
