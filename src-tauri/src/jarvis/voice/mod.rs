@@ -11,6 +11,8 @@ mod online;
 mod spoken;
 mod wake;
 
+pub use heard::distance;
+
 use super::window;
 use crate::{
     db::Db,

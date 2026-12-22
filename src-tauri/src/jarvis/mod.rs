@@ -533,11 +533,6 @@ fn undo_last(app: &AppHandle, id: Option<&str>) -> AppResult<String> {
     Ok("C'est annulé, tout est revenu comme avant.".into())
 }
 
-const EXTRACT: &str = "Tu extrais les informations d'un ordre donné à une application de finances et d'agenda. \
-Recopie les mots de la phrase tels quels, sans les convertir ni les compléter. Laisse vide (\"\") tout ce qui n'est pas dit. \
-« nom » : le libellé ou le titre, sans verbe ni date ni montant. « montant », « date », « heure » : ceux de l'élément concerné. \
-Les champs « nouveau_ » et « nouvelle_ » servent seulement à une modification. Si l'ordre est autre chose, action = \"aucune\".";
-
 /// Ordre donné à Jarvis. `None` : c'est une question, traitée par `answer`.
 async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
     let st = app.state::<JarvisState>();
@@ -570,19 +565,26 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
     let now = Local::now().naive_local();
     let mut asked = command::parse(question, now.date());
     let order = command::wants_action(question);
-    if asked.is_empty() && order && !games::is_playing(app) {
-        step(app, "Je prépare l'action…");
+    let mut impossible = false;
+    // Phrase que Pulse ne reconnaît ni comme un ordre ni comme une question : l'IA devine l'intention.
+    let unclear = order || {
+        let last = st.turns.lock().last().map(|t| t.calls.clone()).unwrap_or_default();
+        intent::guess(question, None, &last, now.date()).is_empty()
+    };
+    if asked.is_empty() && unclear && !games::is_playing(app) {
+        step(app, "Je réfléchis…");
         if let Ok(m) = pick_model(app).await {
             *st.warmed.lock() = Some(m.name.clone());
-            if let Ok(v) = st.ollama.extract(&m, EXTRACT, question, &command::fields_schema()).await {
+            if let Ok(v) = st.ollama.extract(&m, command::ROUTER, question, &command::fields_schema()).await {
                 asked.extend(command::from_fields(&v, question, now.date()));
+                impossible = v["action"] == "impossible";
             }
         }
     }
     if asked.is_empty() {
         // Un ordre non compris ne va pas à l'IA : elle pourrait prétendre l'avoir exécuté.
-        return Ok(order.then(|| {
-            say("Je n'ai pas compris ce qu'il faut faire, donc je n'ai rien changé. Je sais ajouter, modifier ou supprimer une transaction ou un événement, fixer un budget, changer un réglage et piloter la musique. Par exemple : « ajoute une dépense de 25 € au restaurant hier ».".into())
+        return Ok((order || impossible).then(|| {
+            say("Je ne sais pas encore faire cela, donc je n'ai rien changé. Je peux gérer vos dépenses, votre agenda, vos budgets, la musique et les réglages de Pulse. Dites-le avec vos mots, par exemple : « note 25 € de resto hier ».".into())
         }));
     }
     if asked == [command::Request::Undo] {

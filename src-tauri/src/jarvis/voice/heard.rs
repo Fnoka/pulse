@@ -44,7 +44,8 @@ pub fn starts_with_ok(text: &str) -> bool {
     ["ok", "o k", "oki", "hoquet", "au quai"].iter().any(|k| n.trim_start().starts_with(k))
 }
 
-fn distance(a: &str, b: &str) -> usize {
+/// Nombre de lettres à changer pour passer d'un mot à l'autre.
+pub fn distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, x) in a.chars().enumerate() {

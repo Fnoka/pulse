@@ -80,17 +80,39 @@ fn is(p: &str, keys: &[&str]) -> bool {
     keys.iter().any(|k| p.contains(&format!(" {k} ")))
 }
 
+/// Mots clés reconnus même avec une faute de frappe ou d'écoute (« musiqe », « volumme »).
+const SPELL: &[&str] = &["musique", "chanson", "morceau", "volume", "depense", "transaction", "rendez-vous", "evenement", "agenda", "planning", "budget", "notifications", "animations", "restaurant"];
+
+fn spell(w: String) -> String {
+    if w.chars().count() < 5 || SPELL.contains(&w.as_str()) {
+        return w;
+    }
+    SPELL.iter().find(|k| k.chars().next() == w.chars().next() && k.len().abs_diff(w.len()) <= 1 && super::voice::distance(&w, k) == 1).map(|k| k.to_string()).unwrap_or(w)
+}
+
 /// Mots de la phrase, sans accents, entourés d'espaces : « l'agenda » donne « l agenda ».
 fn flat(q: &str) -> String {
-    let w: Vec<String> = norm(&q.replace('’', "'")).split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '%')).filter(|w| !w.is_empty()).map(String::from).collect();
+    let w: Vec<String> = norm(&q.replace('’', "'")).split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '%')).filter(|w| !w.is_empty()).map(|w| spell(w.to_string())).collect();
     format!(" {} ", w.join(" "))
 }
 
-const ADD: &[&str] = &["ajoute", "ajouter", "ajoutes", "ajoutez", "rajoute", "rajouter", "cree", "creer", "enregistre", "enregistrer", "planifie", "planifier", "programme", "programmer", "note", "noter", "inscris", "prevois"];
-const REMOVE: &[&str] = &["supprime", "supprimer", "supprimes", "supprimez", "enleve", "enlever", "enleves", "retire", "retirer", "efface", "effacer", "annule", "annuler", "vire"];
-const EDIT: &[&str] = &["modifie", "modifier", "modifies", "change", "changer", "changes", "corrige", "corriger", "decale", "decaler", "deplace", "deplacer", "reporte", "reporter", "avance", "avancer", "repousse", "repousser"];
-const MOVE: &[&str] = &["decale", "decaler", "deplace", "deplacer", "reporte", "reporter", "avance", "avancer", "repousse", "repousser"];
-const SWITCH: &[&str] = &["active", "activer", "desactive", "desactiver", "ouvre", "ouvrir", "lance", "lancer", "demarre", "envoie", "envoyer"];
+// Familles de verbes : le début du mot suffit (« éteins », « éteint », « éteindre », « éteignez »).
+const ADD: &[&str] = &["ajout", "rajout", "cree", "enregistr", "planifi", "programm", "note", "inscri", "prevoi", "prevoir", "cale", "bloque", "saisi"];
+const REMOVE: &[&str] = &["supprim", "enlev", "retir", "effac", "annul", "vire", "degage", "jette", "oublie"];
+const EDIT: &[&str] = &["modifi", "chang", "corrig", "rectifi", "remplac", "decal", "deplac", "report", "avanc", "repouss", "boug"];
+const MOVE: &[&str] = &["decal", "deplac", "report", "avanc", "repouss", "boug"];
+const SWITCH: &[&str] = &["activ", "desactiv", "ouvr", "lanc", "demarr", "envoi", "envoy", "allum", "etei", "arret", "coup", "stop", "met", "ferm", "baiss", "monte", "augment", "diminu", "regl"];
+/// Éteindre, et rallumer.
+const OFF: &[&str] = &["desactiv", "coup", "enlev", "retir", "arret", "etei", "stop", "ferm", "vire", "tais", "taire", "silence"];
+const ON: &[&str] = &["activ", "reactiv", "allum", "rallum", "remet", "met", "relanc", "lanc", "repren", "reprend", "demarr", "jou", "continu", "play"];
+
+/// Mot d'une famille, hors noms et participes (« modification », « supprimées »).
+fn stem(w: &str, list: &[&str]) -> bool {
+    (w == "cree" || !["tion", "tions", "ment", "ments", "ee", "ees", "eur", "eurs", "ier", "iers"].iter().any(|e| w.ends_with(e))) && list.iter().any(|k| w.starts_with(k))
+}
+fn like(p: &str, list: &[&str]) -> bool {
+    p.split_whitespace().any(|w| stem(w, list))
+}
 const EVENTS: &[&str] = &["rendez-vous", "rdv", "evenement", "evenements", "reunion", "agenda", "planning", "calendrier", "rappel"];
 const MONEY: &[&str] = &["depense", "depenses", "transaction", "transactions", "operation", "operations", "achat", "paiement", "revenu", "revenus", "salaire", "epargne"];
 
@@ -98,17 +120,23 @@ const MONEY: &[&str] = &["depense", "depenses", "transaction", "transactions", "
 fn verb(p: &str, list: &[&str]) -> bool {
     let w: Vec<&str> = p.split_whitespace().collect();
     w.iter().enumerate().any(|(i, x)| {
-        list.contains(x) && !(i > 0 && matches!(w[i - 1], "ai" | "as" | "a" | "ont" | "avons" | "avez" | "ete" | "est" | "sont" | "la" | "ma" | "une" | "cette" | "le" | "au" | "mon"))
+        stem(x, list) && !(i > 0 && matches!(w[i - 1], "ai" | "as" | "a" | "ont" | "avons" | "avez" | "ete" | "est" | "sont" | "la" | "ma" | "une" | "cette" | "le" | "au" | "mon" | "en" | "d" | "les" | "des" | "mes" | "un"))
     })
+}
+
+/// La phrase commence-t-elle par un ordre ? (« Jarvis, tu peux éteindre… »)
+fn starts(p: &str, list: &[&str]) -> bool {
+    const POLITE: &[&str] = &["jarvis", "ok", "okay", "hey", "stp", "svp", "s", "il", "te", "plait", "vous", "tu", "peux", "peux-tu", "pourrais", "pourrais-tu", "pouvez", "pouvez-vous", "est-ce", "que", "alors", "bon", "et", "veux", "voudrais", "je", "j", "aimerais", "maintenant", "vas-y"];
+    p.split_whitespace().find(|w| !POLITE.contains(w)).map(|w| stem(w, list)).unwrap_or(false)
 }
 
 /// La phrase demande-t-elle d'agir ? Sert à ne jamais laisser l'IA prétendre l'avoir fait.
 pub fn wants_action(q: &str) -> bool {
     let p = flat(q);
-    // « note » et « programme » sont aussi des noms : seuls, ils ne suffisent pas.
-    let add: Vec<&str> = ADD.iter().copied().filter(|w| !w.starts_with("note") && !w.starts_with("programme")).collect();
+    // « note », « programme » ou « mets » sont trop courants : seuls, ils ne suffisent pas.
+    let add: Vec<&str> = ADD.iter().copied().filter(|w| !matches!(*w, "note" | "programm" | "cale")).collect();
     let past = is(&p, &["combien", "quand", "pourquoi", "qu est-ce", "quels", "quelles", "quel", "quelle"]);
-    !past && (verb(&p, &add) || verb(&p, REMOVE) || verb(&p, EDIT) || verb(&p, SWITCH))
+    !past && (verb(&p, &add) || verb(&p, REMOVE) || verb(&p, EDIT) || starts(&p, SWITCH))
 }
 
 /// « Oui » ou « non » à une fiche en attente. `None` : autre chose.
@@ -355,7 +383,7 @@ impl Phrase {
             })
             .map(|(o, n)| (o, n.trim_matches(|c: char| !c.is_alphanumeric()).to_string()))
             .collect();
-        let verbs = |n: &str| ADD.contains(&n) || REMOVE.contains(&n) || EDIT.contains(&n);
+        let verbs = |n: &str| stem(n, ADD) || stem(n, REMOVE) || stem(n, EDIT);
         let loose = |n: &str| n.is_empty() || LINK.contains(&n);
         let a = words.iter().position(|(_, n)| !(loose(n) || verbs(n) || lead.contains(&n.as_str()))).unwrap_or(words.len());
         let b = words.iter().rposition(|(_, n)| !loose(n)).map(|i| i + 1).unwrap_or(0).max(a);
@@ -428,7 +456,7 @@ fn parse_one(q: &str, today: NaiveDate) -> Option<Request> {
     if let Some(m) = media(&p) {
         return Some(Request::Media(m));
     }
-    let set = is(&p, &["mets", "met", "mettre", "passe", "passer", "fixe", "fixer", "definis", "augmente", "baisse"]);
+    let set = like(&p, &["met", "pass", "fix", "defini", "augment", "baiss", "monte", "limit"]);
     let (add, remove) = (verb(&p, ADD), verb(&p, REMOVE));
     // « Mets la dépense Amazon dans la catégorie loisirs » : une modification, pas un ajout.
     let edit = verb(&p, EDIT) || (set && !add && is(&p, &["categorie", "la depense", "ma depense", "la transaction", "l operation"]));
@@ -487,7 +515,7 @@ fn parse_one(q: &str, today: NaiveDate) -> Option<Request> {
                 u if u.starts_with("sem") => 10_080,
                 _ => 1,
             };
-            if is(&p, &["avance", "avancer"]) { -n * unit } else { n * unit }
+            if like(&p, &["avanc"]) { -n * unit } else { n * unit }
         });
         let (a, b) = (ph.date(today, true), ph.date(today, true));
         let (time, _, _) = ph.time();
@@ -506,7 +534,7 @@ fn parse_one(q: &str, today: NaiveDate) -> Option<Request> {
 
     // « Mets 50 euros de côté », « mets un rendez-vous demain ».
     let aside = is(&p, &["cote", "epargne"]);
-    if !(add || (is(&p, &["mets", "met", "mettre"]) && (event || aside))) {
+    if !(add || (like(&p, &["met"]) && (event || aside))) {
         return None;
     }
     if money && !(event && ph.find(&AMOUNT).is_none()) {
@@ -536,43 +564,63 @@ fn parse_one(q: &str, today: NaiveDate) -> Option<Request> {
 }
 
 fn media(p: &str) -> Option<MediaAsk> {
-    if is(p, &["voix"]) {
+    if is(p, &["voix", "jeu", "notifications", "animations", "micro"]) || is(p, MONEY) || is(p, EVENTS) {
         return None;
     }
-    let song = is(p, &["musique", "chanson", "titre", "morceau", "piste", "video", "son", "lecture"]);
-    let act = is(p, &["mets", "met", "mettre", "passe", "passer", "va", "lance", "change"]);
-    if is(p, &["pause"]) && (act || song || p.split_whitespace().count() <= 2) || (song && is(p, &["arrete", "stoppe", "stop", "coupe"])) {
-        return Some(MediaAsk::Pause);
-    }
-    if is(p, &["suivante", "suivant"]) && (song || act) {
-        return Some(MediaAsk::Next);
-    }
-    if is(p, &["precedente", "precedent"]) && song {
+    let song = is(p, &["musique", "musiques", "music", "zik", "chanson", "chansons", "titre", "morceau", "piste", "video", "son", "lecture", "spotify", "deezer", "playlist", "podcast"]);
+    let sound = is(p, &["volume", "son", "musique", "fort", "haut"]);
+    let few = p.split_whitespace().filter(|w| !matches!(*w, "jarvis" | "stp" | "svp" | "merci" | "ok")).count() <= 3;
+    let skip = like(p, &["pass", "chang", "saut", "zapp", "met", "va", "skip"]);
+
+    // Suivant et précédent d'abord : « passe à la suivante », « change de musique », « une autre chanson ».
+    if like(p, &["precedent"]) && (song || few) || (song && (is(p, &["d avant"]) || like(p, &["revien", "retour"]))) {
         return Some(MediaAsk::Previous);
     }
-    if is(p, &["volume", "son", "musique"]) {
+    if (like(p, &["suivant", "prochain", "next"]) && (song || skip)) || (song && !is(p, &["volume"]) && (like(p, &["zapp", "saut", "chang", "skip"]) || is(p, &["autre"]) || (like(p, &["pass"]) && is(p, &["cette", "la", "ce"])))) {
+        return Some(MediaAsk::Next);
+    }
+
+    // Volume : un niveau, une variation, ou une impression (« c'est trop fort »).
+    if sound {
         let n = || PERCENT.captures(p.trim()).and_then(|c| c[1].parse::<i64>().ok()).filter(|n| *n <= 100);
-        let (up, down) = (is(p, &["monte", "monter", "augmente", "augmenter", "plus fort"]), is(p, &["baisse", "baisser", "diminue", "moins fort"]));
+        let up = like(p, &["monte", "augment", "hauss", "pouss"]) || is(p, &["plus fort", "plus haut", "pas assez fort"]);
+        let down = like(p, &["baiss", "diminu", "redui", "descen"]) || is(p, &["moins fort", "moins haut", "trop fort", "plus bas", "doucement"]);
+        if is(p, &["a fond", "au maximum", "au max"]) {
+            return Some(MediaAsk::Volume(100));
+        }
+        if is(p, &["a la moitie", "moitie"]) && (up || down || like(p, &["met", "regl"])) {
+            return Some(MediaAsk::Volume(50));
+        }
         if up || down {
             // « Baisse le volume à 30 » vise un niveau, « baisse de 10 » une variation.
             return Some(match n() {
-                Some(n) if is(p, &["a", "a la moitie"]) => MediaAsk::Volume(n),
-                Some(n) => MediaAsk::Louder(if up { n } else { -n }),
-                None => MediaAsk::Louder(if up { 15 } else { -15 }),
+                Some(n) if is(p, &["a"]) => MediaAsk::Volume(n),
+                Some(n) => MediaAsk::Louder(if up && !down { n } else { -n }),
+                None => MediaAsk::Louder(if up && !down { 15 } else { -15 }),
             });
         }
-        if is(p, &["volume", "son"]) && is(p, &["mets", "met", "mettre", "passe", "regle"]) {
-            return n().map(MediaAsk::Volume);
+        if is(p, &["volume", "son"]) {
+            if let (Some(n), true) = (n(), few || like(p, &["met", "pass", "regl"])) {
+                return Some(MediaAsk::Volume(n));
+            }
         }
     }
-    if song && is(p, &["reprends", "reprendre", "relance", "remets", "lance", "mets", "play"]) && !is(p, &["volume", "son"]) {
+
+    // « Pose » : « pause » mal entendu ou mal écrit.
+    if is(p, &["pause", "pose"]) && (few || song || like(p, &["met", "fai"])) {
+        return Some(MediaAsk::Pause);
+    }
+    if song && (like(p, OFF) || is(p, &["plus de musique", "plus de son", "assez"])) {
+        return Some(MediaAsk::Pause);
+    }
+    if song && !is(p, &["volume", "son"]) && (like(p, ON) || is(p, &["de la musique"])) && !like(p, &["ouvr"]) {
         return Some(MediaAsk::Play);
     }
     None
 }
 
 fn page(p: &str) -> Option<&'static str> {
-    if !(is(p, &["ouvre", "ouvrir", "va", "retourne"]) || (is(p, &["affiche", "montre"]) && is(p, &["page"]))) {
+    if !(like(p, &["ouvr", "retourn"]) || is(p, &["va", "aller"]) || (like(p, &["affich", "montr"]) && is(p, &["page"]))) || is(p, &["site", "internet", "google", "application"]) {
         return None;
     }
     const PAGES: &[(&str, &[&str])] = &[
@@ -588,18 +636,18 @@ fn page(p: &str) -> Option<&'static str> {
 }
 
 fn setting(p: &str) -> Option<Request> {
-    let on = is(p, &["active", "activer", "reactive", "allume", "remets", "mets", "met", "mettre"]);
-    let off = is(p, &["desactive", "desactiver", "coupe", "couper", "enleve", "enlever", "retire", "arrete", "eteins"]);
-    let act = on || off || is(p, &["passe", "passer", "change", "changer", "modifie", "regle"]);
+    let off = like(p, OFF) || is(p, &["plus de"]);
+    let on = !off && like(p, ON);
+    let act = on || off || like(p, &["pass", "chang", "modifi", "regl", "bascul", "veu", "voudr"]);
     if !act {
         return None;
     }
     let make = |area, key, value: Value, label, shown: &str| Some(Request::Setting { area, key, value, label, shown: shown.into() });
-    if is(p, &["theme", "mode", "en"]) {
-        if is(p, &["sombre", "fonce", "nuit"]) {
+    if is(p, &["theme", "mode", "en", "interface", "ecran"]) && !is(p, &["couleur", "accent"]) {
+        if is(p, &["sombre", "fonce", "nuit", "noir"]) {
             return make("ui", "theme", json!("dark"), "Thème", "Sombre");
         }
-        if is(p, &["clair"]) {
+        if is(p, &["clair", "jour", "blanc"]) {
             return make("ui", "theme", json!("light"), "Thème", "Clair");
         }
     }
@@ -630,7 +678,7 @@ fn setting(p: &str) -> Option<Request> {
         let n = number()?.clamp(85, 120);
         return make("ui", "scale", json!(n as f64 / 100.0), "Taille de l'interface", &format!("{n} %"));
     }
-    if on == off {
+    if !on && !off {
         return None;
     }
     let state = if on { "Activé" } else { "Désactivé" };
@@ -654,13 +702,40 @@ fn setting(p: &str) -> Option<Request> {
 
 // ---------------- Avec l'IA locale ----------------
 
-/// Morceaux que l'IA doit recopier de la phrase, sans les interpréter.
+/// Intentions que l'IA peut reconnaître, et la phrase type que Pulse comprend à coup sûr.
+const INTENTS: &[(&str, &str)] = &[
+    ("musique_pause", "mets la musique en pause"),
+    ("musique_reprendre", "relance la musique"),
+    ("musique_suivante", "musique suivante"),
+    ("musique_precedente", "musique précédente"),
+    ("volume_monter", "monte le volume"),
+    ("volume_baisser", "baisse le volume"),
+    ("theme_clair", "mets le thème clair"),
+    ("theme_sombre", "mets le thème sombre"),
+    ("notifications_activer", "active les notifications"),
+    ("notifications_couper", "désactive les notifications"),
+    ("reponse_vocale_activer", "active la réponse vocale"),
+    ("reponse_vocale_couper", "désactive la réponse vocale"),
+    ("annuler_derniere_action", "annule"),
+];
+
+/// Consigne donnée à l'IA locale quand Pulse n'a pas compris la phrase.
+pub const ROUTER: &str = "Tu devines ce que veut l'utilisateur d'une application de bureau (finances, agenda, musique, réglages). \
+Choisis une seule action. Si la phrase est une question, une remarque ou une demande d'information, action = \"question\". \
+Si c'est un ordre qu'aucune action ne couvre, action = \"impossible\". \
+Recopie les mots de la phrase tels quels dans les champs, sans les convertir ni les compléter, et laisse vide (\"\") ce qui n'est pas dit. \
+« nom » : le libellé ou le titre, sans verbe, date ni montant. Les champs « nouveau_ » et « nouvelle_ » servent seulement à une modification.\n\
+Exemples : « fais taire cette chanson » : musique_pause. « j'entends rien » : volume_monter. « ça pique les yeux » : theme_sombre. \
+« combien il me reste ? » : question. « commande une pizza » : impossible. « colle un truc chez le coiffeur jeudi 14h » : ajouter_evenement, nom « coiffeur », date « jeudi », heure « 14h ».";
+
 pub fn fields_schema() -> Value {
     let s = json!({ "type": "string" });
+    let mut actions = vec!["question", "impossible", "ajouter_transaction", "supprimer_transaction", "modifier_transaction", "ajouter_evenement", "supprimer_evenement", "deplacer_evenement"];
+    actions.extend(INTENTS.iter().map(|(k, _)| *k));
     json!({
         "type": "object",
         "properties": {
-            "action": { "type": "string", "enum": ["ajouter_transaction", "supprimer_transaction", "modifier_transaction", "ajouter_evenement", "supprimer_evenement", "deplacer_evenement", "aucune"] },
+            "action": { "type": "string", "enum": actions },
             "type": { "type": "string", "enum": ["depense", "revenu", "epargne", ""] },
             "nom": s, "montant": s, "categorie": s, "date": s, "heure": s, "nouveau_montant": s, "nouvelle_date": s, "nouvelle_heure": s
         },
@@ -683,6 +758,9 @@ pub fn from_fields(v: &Value, question: &str, today: NaiveDate) -> Option<Reques
     let date = |k: &str, future: bool| field(k).and_then(|s| Phrase::new(&s).date(today, future)).map(|f| f.date);
     let time = |k: &str| field(k).and_then(|s| Phrase::new(&s).time().0);
     let name = field("nom").unwrap_or_default();
+    if let Some((_, phrase)) = INTENTS.iter().find(|(k, _)| v["action"] == *k) {
+        return parse(phrase, today).pop();
+    }
     let category = field("categorie").and_then(|c| expense_category(&c));
     let target = |event: bool| Target { text: name.clone(), cents: amount("montant"), date: date("date", event), last: is(&flat(question), &["derniere", "dernier"]) };
     Some(match v["action"].as_str()? {
@@ -739,6 +817,8 @@ mod tests {
             ("OK Jarvis, ajoute une transaction de 12,50 € chez Amazon", tx("expense", 1250, None, "Amazon", "2026-12-22")),
             ("ajoute vingt-cinq euros de courses lundi", tx("expense", 2500, Some("alimentation"), "Courses", "2026-12-21")),
             ("Note que j'ai dépensé 8 euros 40 en transport le 3 décembre", tx("expense", 840, Some("transport"), "Transport", "2026-12-03")),
+            ("note 25 € de resto hier", tx("expense", 2500, Some("restaurants"), "Resto", "2026-12-21")),
+            ("crée une dépense de 12 euros de parking", tx("expense", 1200, None, "Parking", "2026-12-22")),
             ("rajoute le kebab d'hier pour 9 balles", tx("expense", 900, None, "Kebab", "2026-12-21")),
             ("ajoute un revenu de 1 200 euros, salaire", tx("income", 120000, Some("salaire"), "Salaire", "2026-12-22")),
             ("mets 50 euros de côté", tx("saving", 5000, None, "", "2026-12-22")),
@@ -775,6 +855,8 @@ mod tests {
     fn removes_and_edits() {
         for (q, want) in [
             ("Supprime la dépense Sushi", Request::RemoveTx(t("Sushi"))),
+            ("vire la dépense Sushi", Request::RemoveTx(t("Sushi"))),
+            ("bouge le dentiste à vendredi 16h", Request::MoveEvent { target: t("dentiste"), date: Some(d("2026-12-25")), time: at(16, 0), shift: None }),
             ("enlève la transaction de 32 euros d'hier", Request::RemoveTx(Target { cents: Some(3200), date: Some(d("2026-12-21")), ..t("") })),
             ("supprime ma dernière dépense", Request::RemoveTx(Target { last: true, ..t("") })),
             ("annule mon rendez-vous chez le dentiste", Request::RemoveEvent(t("dentiste"))),
@@ -800,6 +882,31 @@ mod tests {
     fn controls_pulse() {
         for (q, want) in [
             ("mets en pause", MediaAsk::Pause),
+            // La phrase d'origine, et toutes les façons courantes de le dire.
+            ("éteints la musique", MediaAsk::Pause),
+            ("éteins la musique", MediaAsk::Pause),
+            ("met la musique en pose", MediaAsk::Pause),
+            ("tu peux éteindre la musique s'il te plaît ?", MediaAsk::Pause),
+            ("arrête le son", MediaAsk::Pause),
+            ("stop la musique", MediaAsk::Pause),
+            ("je veux plus de musique, coupe", MediaAsk::Pause),
+            ("enlève la musiqe", MediaAsk::Pause),
+            ("pause", MediaAsk::Pause),
+            ("rallume la musique", MediaAsk::Play),
+            ("remets la chanson", MediaAsk::Play),
+            ("mets de la musique", MediaAsk::Play),
+            ("reprends la lecture", MediaAsk::Play),
+            ("change de musique", MediaAsk::Next),
+            ("mets une autre chanson", MediaAsk::Next),
+            ("zappe ce morceau", MediaAsk::Next),
+            ("passe cette musique", MediaAsk::Next),
+            ("remets la chanson d'avant", MediaAsk::Previous),
+            ("c'est trop fort", MediaAsk::Louder(-15)),
+            ("mets plus fort", MediaAsk::Louder(15)),
+            ("augmente un peu le volume", MediaAsk::Louder(15)),
+            ("volume à fond", MediaAsk::Volume(100)),
+            ("son à 40", MediaAsk::Volume(40)),
+            ("mets la musique moins fort", MediaAsk::Louder(-15)),
             ("coupe la musique", MediaAsk::Pause),
             ("musique suivante", MediaAsk::Next),
             ("passe à la chanson suivante", MediaAsk::Next),
@@ -813,6 +920,10 @@ mod tests {
         for (q, key, value) in [
             ("mets le thème clair", "theme", json!("light")),
             ("passe en mode sombre", "theme", json!("dark")),
+            ("je voudrais le thème noir", "theme", json!("dark")),
+            ("coupe les notifications", "notifications", json!(false)),
+            ("rallume les notifications", "notifications", json!(true)),
+            ("arrête les animations", "motion", json!("off")),
             ("change la couleur en vert", "accent", json!("#7ee2b8")),
             ("désactive les animations", "motion", json!("off")),
             ("désactive les notifications", "notifications", json!(false)),
@@ -838,6 +949,10 @@ mod tests {
             "Mon PC chauffe ?",
             "Le planning de demain",
             "J'ai ajouté combien de dépenses ?",
+            "Quelle musique passe en ce moment ?",
+            "J'ai un rendez-vous demain ?",
+            "Quelles modifications as-tu faites ?",
+            "Mes dernières dépenses",
         ] {
             assert_eq!(p(q), None, "{q}");
             assert!(!wants_action(q), "{q}");
@@ -866,7 +981,12 @@ mod tests {
         assert_eq!(f("rajoute-moi les sushis d'hier, 32 balles", v.clone()), tx("expense", 3200, Some("restaurants"), "Sushis", "2026-12-21"));
         // Montant absent de la phrase : ignoré, il sera redemandé.
         assert!(matches!(f("rajoute-moi les sushis d'hier", v), Some(Request::AddTx { cents: None, .. })));
-        assert_eq!(f("x", json!({"action": "aucune"})), None);
+        assert_eq!(f("x", json!({"action": "question"})), None);
+        // Intention devinée par l'IA : ramenée à une phrase que Pulse connaît.
+        assert_eq!(f("fais-moi taire ce truc", json!({"action": "musique_pause"})), Some(Request::Media(MediaAsk::Pause)));
+        for (_, phrase) in INTENTS {
+            assert_eq!(parse(phrase, today).len(), 1, "{phrase}");
+        }
         assert_eq!(f("x", json!({"action": "deplacer_evenement", "nom": "dentiste"})), None);
     }
 }
