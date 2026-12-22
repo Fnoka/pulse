@@ -77,7 +77,30 @@ fn approved(root: winreg::HKEY, sub: &str, name: &str) -> bool {
     RegKey::predef(root).open_subkey(format!("{APPROVED}\\{sub}")).and_then(|k| k.get_raw_value(name)).map(|v| v.bytes.first().map(|b| b % 2 == 0).unwrap_or(true)).unwrap_or(true)
 }
 
+/// Remplace « %windir% » et les autres variables par leur valeur.
+fn expand(s: &str) -> String {
+    let parts: Vec<&str> = s.split('%').collect();
+    let mut out = parts[0].to_string();
+    let mut i = 1;
+    while i < parts.len() {
+        match std::env::var(parts[i]) {
+            Ok(v) if i + 1 < parts.len() && !parts[i].is_empty() => {
+                out.push_str(&v);
+                out.push_str(parts[i + 1]);
+                i += 2;
+            }
+            _ => {
+                out.push('%');
+                out.push_str(parts[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
 fn title(name: &str, command: &str) -> String {
+    let command = expand(command);
     let c = command.trim();
     let exe = match c.strip_prefix('"') {
         Some(r) => r.split('"').next().unwrap_or("").to_string(),
@@ -191,6 +214,8 @@ mod tests {
     /// Chaque réglage est lu, changé, relu, puis remis comme avant.
     #[test]
     fn changes_and_restores_real_settings() {
+        assert_eq!(expand("a%b"), "a%b");
+        assert!(expand("%windir%\\x.exe").to_lowercase().ends_with(":\\windows\\x.exe"));
         const KEY: &str = "Software\\Pulse-essai";
         assert_eq!(dword(KEY, "x"), None);
         set_dword(KEY, "x", Some(4)).unwrap();

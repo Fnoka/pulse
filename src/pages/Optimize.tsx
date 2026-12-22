@@ -64,6 +64,9 @@ const openPage = (url: string) => invoke("optimize_open", { url }).catch(useApp.
 
 type Ask = { text: React.ReactNode; run: () => void; danger: boolean };
 
+/** Les guillemets et le deux-points ne passent pas seuls à la ligne. */
+const tidy = (t: string) => t.replace(/« /g, "«\u00a0").replace(/ ([»:;?!])/g, "\u00a0$1");
+
 function Line({ f, busy, onFix }: { f: Finding; busy: boolean; onFix: (f: Finding) => void }) {
   const Icon = ICONS[f.state];
   return (
@@ -71,10 +74,10 @@ function Line({ f, busy, onFix }: { f: Finding; busy: boolean; onFix: (f: Findin
       <Icon size={17} style={{ color: COLORS[f.state], opacity: f.state === "info" ? 0.55 : 1 }} />
       <div className="opti-text">
         <div className="opti-title">
-          <span>{f.title}</span>
+          <span>{tidy(f.title)}</span>
           {f.value && <span className="badge num">{f.value}</span>}
         </div>
-        {f.detail && <div className="faint">{f.detail}</div>}
+        {f.detail && <div className="faint">{tidy(f.detail)}</div>}
       </div>
       {f.fix && (
         <button className={`btn sm ${f.state === "info" ? "" : "primary"}`} disabled={busy} onClick={() => onFix(f)}>

@@ -19,6 +19,7 @@ use tauri::{AppHandle, Manager, State};
 
 const CONFIG: &str = "jarvis.web";
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Start {
     /// Identifiant du menu Démarrer (« shell:AppsFolder »).
@@ -127,6 +128,7 @@ pub fn search(list: &[Entry], wanted: &str) -> Vec<Entry> {
 }
 
 /// Entrées du menu Démarrer qui ne sont pas des applications.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn is_noise(name: &str) -> bool {
     let n = norm(name);
     ["uninstall", "desinstall", "readme", "lisez-moi", "documentation", "release notes", "license", "website", "site web", "support", "manual", "help", "faq"].iter().any(|k| n.contains(k))
@@ -479,5 +481,16 @@ mod tests {
         for bad in ["file.exe\\..", "javascript:alert(1)", "a@b.fr", "c:/windows", "bonjour"] {
             assert_eq!(address(bad), None, "{bad}");
         }
+    }
+
+    /// Sur un vrai Windows : le menu Démarrer et les navigateurs sont bien lus.
+    #[cfg(windows)]
+    #[test]
+    fn reads_the_real_start_menu() {
+        let (apps, browsers) = (os::menu(), os::browsers());
+        println!("applications : {:?}\nnavigateurs : {browsers:?}", apps.iter().map(|a| &a.name).collect::<Vec<_>>());
+        assert!(!apps.is_empty());
+        assert!(browsers.iter().any(|b| b.name.contains("Edge")) && browsers.iter().all(|b| b.exe.is_file()));
+        assert!(!search(&apps, "edge").is_empty());
     }
 }

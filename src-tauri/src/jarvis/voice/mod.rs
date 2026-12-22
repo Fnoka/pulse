@@ -559,8 +559,8 @@ async fn local(app: &AppHandle, text: &str, c: &Config) -> AppResult<Sound> {
 
 /// Le logo apparaît à ce moment de l'animation.
 const WELCOME_AT: Duration = Duration::from_millis(1100);
-/// Pas encore préparé et trop long à créer : on se tait plutôt que de parler après l'animation.
-const WELCOME_LIMIT: Duration = Duration::from_millis(3200);
+/// Pas encore préparé (premier lancement) : un léger retard est accepté, pas davantage.
+const WELCOME_LIMIT: Duration = Duration::from_secs(9);
 
 async fn synthesize(app: &AppHandle, text: &str, c: &Config, online: bool) -> AppResult<Sound> {
     let text = spoken::spoken(text);

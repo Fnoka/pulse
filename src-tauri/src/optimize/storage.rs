@@ -317,7 +317,12 @@ mod tests {
             std::os::unix::fs::symlink(&target, at).unwrap();
             // Une jonction ne demande aucun droit particulier.
             #[cfg(windows)]
-            assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(at).arg(&target).output().unwrap().status.success());
+            {
+                // Barres obliques inverses partout : « mklink » prend les autres pour des options.
+                let at: PathBuf = at.components().collect();
+                let o = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(at).arg(&target).output().unwrap();
+                assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            }
         };
         link(d.0.join("cache/lien"));
         link(d.0.join("cache/dossier/lien"));

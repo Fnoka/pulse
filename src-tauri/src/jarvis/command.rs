@@ -140,7 +140,9 @@ pub fn wants_action(q: &str) -> bool {
     // « note », « programme » ou « mets » sont trop courants : seuls, ils ne suffisent pas.
     let add: Vec<&str> = ADD.iter().copied().filter(|w| !matches!(*w, "note" | "programm" | "cale")).collect();
     let past = is(&p, &["combien", "quand", "pourquoi", "qu est-ce", "quels", "quelles", "quel", "quelle"]);
-    !past && (verb(&p, &add) || verb(&p, REMOVE) || verb(&p, EDIT) || starts(&p, SWITCH))
+    // « Commande une pizza » est un ordre ; « commandes du mois », une question sur la boutique.
+    re!(BUY, r"\b(?:commande[sz]?|commander|achete[sz]?|acheter|reserve[sz]?|reserver|appelle[sz]?|appeler)[ -](?:un|une|moi|nous)\b");
+    !past && (BUY.is_match(&p) || verb(&p, &add) || verb(&p, REMOVE) || verb(&p, EDIT) || starts(&p, SWITCH))
 }
 
 /// « Oui » ou « non » à une fiche en attente. `None` : autre chose.
@@ -1035,6 +1037,8 @@ mod tests {
             "Quelle musique passe en ce moment ?",
             "J'ai un rendez-vous demain ?",
             "Quelles modifications as-tu faites ?",
+            "Commandes du mois",
+            "Combien de commandes aujourd'hui ?",
             "Mes dernières dépenses",
         ] {
             assert_eq!(p(q), None, "{q}");
@@ -1064,6 +1068,7 @@ mod tests {
         assert_eq!(f("rajoute-moi les sushis d'hier, 32 balles", v.clone()), tx("expense", 3200, Some("restaurants"), "Sushis", "2026-12-21"));
         // Montant absent de la phrase : ignoré, il sera redemandé.
         assert!(matches!(f("rajoute-moi les sushis d'hier", v), Some(Request::AddTx { cents: None, .. })));
+        assert!(wants_action("commande une pizza") && wants_action("commande-moi un taxi") && !wants_action("j'ai une commande"));
         assert_eq!(f("x", json!({"action": "question"})), None);
         // Intention devinée par l'IA : ramenée à une phrase que Pulse connaît.
         assert_eq!(f("fais-moi taire ce truc", json!({"action": "musique_pause"})), Some(Request::Media(MediaAsk::Pause)));

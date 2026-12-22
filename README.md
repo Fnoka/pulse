@@ -15,7 +15,7 @@ Application de bureau native : activité Shopify, finances personnelles, agenda,
 
 ```
 src/                    interface React
-  pages/                Home, Business, Finances, Agenda, PC, Media, Settings
+  pages/                Home, Business, Finances, Agenda, PC, Optimize, Media, Settings
   components/           verre, graphiques, contrôles, lecteur
   lib/                  IPC, état global, formats, catalogues, démo (signalée)
 src-tauri/src/
@@ -26,6 +26,8 @@ src-tauri/src/
   shopify.rs            client credentials / jeton, GraphQL Admin, ShopifyQL, repli commandes
   jarvis/               assistant : consultations, contrôle des chiffres, Ollama, Steam, barre
   apps.rs, games.rs     applications gourmandes, mode jeu (desktop.rs : fenêtres Windows)
+  launcher.rs           ouverture d'applications, de jeux et de sites
+  optimize/             analyse et réglages : stockage, Windows, connexion, composants
   system/               sysinfo + PDH/DXGI/D3DKMT (win.rs)
   media/                GlobalSystemMediaTransportControls + Core Audio (win.rs)
   secrets.rs, settings.rs, data.rs
@@ -80,6 +82,13 @@ Un ancien jeton `shpat_…` reste accepté. Sans ShopifyQL, Pulse calcule CA, co
 ### Applications gourmandes
 Top 5 par processeur, mémoire ou carte graphique, regroupé par application (mesuré uniquement quand la page PC est affichée). La croix demande une fermeture normale ; l'arrêt forcé n'est proposé que si l'application tourne encore. Windows et Pulse ne peuvent pas être fermés d'ici.
 
+### Optimisation
+Une analyse lancée au clic, qui ne modifie rien. Chaque point est expliqué, puis corrigé au clic ; les réglages changés par Pulse peuvent être remis comme avant. Pas de note globale ni de « nettoyeur de mémoire » : seulement des points mesurables.
+- **Stockage** : fichiers temporaires de plus de 24 h, caches (navigateurs fermés, Discord), rapports de plantage, corbeille et cache graphique (décochés d'avance). Aucun lien n'est suivi, un dossier encore utilisé est laissé en entier. Les gros fichiers sont montrés, jamais supprimés.
+- **Windows** : applications au démarrage (même interrupteur que le Gestionnaire des tâches), alimentation, mode Jeu, enregistrement en arrière-plan.
+- **Connexion** : ping, variations et pertes vers la box puis vers internet (1.1.1.1), vitesse du câble, comparaison des DNS. Changer de DNS demande l'autorisation de Windows.
+- **Composants** : fréquence de l'écran, mémoire, santé des disques, ancienneté du pilote graphique.
+
 ### Jarvis (assistant)
 **Alt + J** ouvre une barre au-dessus des autres fenêtres, même quand Pulse est caché.
 - **Principe** : Pulse calcule, l'IA rédige. L'IA locale ([Ollama](https://ollama.com), `qwen3:8b` conseillé pour 8 Go de mémoire vidéo) choisit une consultation, reçoit des chiffres déjà mis en forme, puis chaque nombre de sa réponse est comparé aux données. En cas d'écart répété, Pulse répond lui-même.
@@ -90,6 +99,9 @@ Top 5 par processeur, mémoire ou carte graphique, regroupé par application (me
 - **Voix** : maintenir le raccourci pour parler, relâcher pour envoyer (appui court : ouvrir la barre). Reconnaissance (NVIDIA Parakeet v3, CC-BY 4.0) et synthèse (Supertonic 3) tournent sur le processeur avec [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Modèles téléchargés à la demande (environ 590 Mo), vérifiés par empreinte, rangés dans `%LOCALAPPDATA%\app.pulse.dashboard\voix`. Le son du micro reste en mémoire et n'est jamais écrit sur le disque. Voix ElevenLabs facultative, désactivée par défaut : le texte lu part alors chez eux.
 - **« OK Jarvis »** (désactivé par défaut) : un détecteur de parole (Silero VAD, MIT) surveille le micro ; le début de chaque phrase passe par la reconnaissance française locale, et tout ce qui ne contient pas « OK Jarvis » est oublié. Environ 800 Mo de mémoire vive, rien sur la carte graphique ni sur le disque (`src-tauri/src/jarvis/voice/wake.rs`).
 - **Actions** : ajouter, modifier ou supprimer une transaction ou un événement, fixer un budget, changer un réglage, piloter la musique. L'ordre est compris par des règles (`command.rs`), ou par l'IA locale qui ne fait que recopier des morceaux de phrase. Une fiche montre ce qui va changer ; rien n'est écrit avant validation, une suppression exige un clic, et la dernière action s'annule (`actions.rs`). Aucune IA ne peut valider ni exécuter. Google Agenda reste en lecture seule.
+- **Avec ses propres mots** : des familles de mots sont reconnues sans IA (« éteins », « coupe », « stoppe »…). Si la phrase reste inconnue, l'IA locale choisit une intention dans une liste fermée ; Pulse vérifie et agit.
+- **Applications, jeux et sites** : menu Démarrer, bibliothèques Steam, sites connus ou ajoutés dans les réglages, sinon une recherche. Navigateur au choix. Seuls des éléments trouvés sur le PC sont lancés, jamais une commande dictée.
+- **Message de bienvenue** : dit pendant l'animation de lancement avec la voix choisie, préparé d'avance. Se coupe dans Paramètres, Voix.
 - **Accord vocal exclu** : un envoi à Claude demande toujours un clic.
 
 ### Mode jeu

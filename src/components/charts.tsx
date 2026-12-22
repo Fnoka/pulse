@@ -395,8 +395,10 @@ export function Ring({ value, size = 92, stroke = 7, children, color = "var(--ac
 export function Sparkline({ values, max, height = 36, color = "var(--accent)" }: { values: number[]; max?: number; height?: number; color?: string }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const uid = useId().replace(/:/g, "");
-  const m = max ?? Math.max(1, ...values);
-  const pts: Pt[] = values.map((v, i) => [values.length <= 1 ? 0 : (i / (values.length - 1)) * width, height - 2 - (Math.min(v, m) / m) * (height - 4)]);
+  // Un solde peut être négatif : l'échelle descend alors sous zéro, sans sortir de la carte.
+  const lo = Math.min(0, ...values);
+  const hi = Math.max(max ?? 0, max == null ? Math.max(...values) : 0, lo + 1);
+  const pts: Pt[] = values.map((v, i) => [values.length <= 1 ? 0 : (i / (values.length - 1)) * width, height - 2 - ((Math.min(v, hi) - lo) / (hi - lo)) * (height - 4)]);
   const line = monotonePath(pts);
   const area = pts.length > 1 ? `${line}L${width},${height}L0,${height}Z` : "";
   return (
