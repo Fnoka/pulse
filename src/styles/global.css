@@ -1211,10 +1211,21 @@ input[type="range"].range:hover::-webkit-slider-thumb {
   z-index: 950;
 }
 
-a.link {
+button.link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+a.link,
+button.link {
   color: var(--accent);
-  text-decoration: none;
   cursor: pointer;
+}
+a.link {
+  text-decoration: none;
 }
 a.link:hover {
   text-decoration: underline;
