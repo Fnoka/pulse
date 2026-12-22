@@ -1,10 +1,11 @@
 import { Clock, Cpu, Gauge, HardDrive, MemoryStick, MonitorSmartphone, Network, Thermometer } from "lucide-react";
-import { AreaChart, Legend, Ring } from "../components/charts";
+import { Legend, Ring } from "../components/charts";
+import { LiveChart } from "../components/LiveChart";
 import { GameMode } from "../components/GameMode";
 import { TopApps } from "../components/TopApps";
 import { Banner, CardTitle, Glass, Tip } from "../components/ui";
 import { bytes, duration, speed } from "../lib/format";
-import { useLive } from "../lib/store";
+import { useLive, type HistoryPoint } from "../lib/store";
 
 function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
   const content = (
@@ -21,6 +22,11 @@ const temp = (c: number | null | undefined) =>
     <span style={{ color: c >= 85 ? "var(--neg)" : c >= 72 ? "var(--warn)" : undefined }}>{c.toFixed(0)} °C</span>
   );
 
+// Références stables : les courbes ne sont recalculées que lorsqu'une mesure arrive.
+const usage = (h: HistoryPoint) => ({ cpu: h.cpu, ram: h.ram, gpu: h.gpu });
+const traffic = (h: HistoryPoint) => ({ rx: h.rx, tx: h.tx });
+const percent = (v: number) => `${v.toFixed(0)}%`;
+
 function RingValue({ v, label }: { v: number | null; label: string }) {
   return (
     <div>
@@ -33,7 +39,6 @@ function RingValue({ v, label }: { v: number | null; label: string }) {
 export default function PC() {
   const s = useLive((st) => st.snapshot);
   const hist = useLive((st) => st.history);
-  const tLabel = (ts: string) => new Date(Number(ts)).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const tempHint = "Températures fournies par LibreHardwareMonitor (CPU, disques) et par le pilote graphique via Windows (GPU).";
 
   if (!s) {
@@ -106,7 +111,7 @@ export default function PC() {
             ))}
           </div>
           <div style={{ marginTop: 14 }}>
-            <AreaChart height={130} max={100} format={(v) => `${v.toFixed(0)}%`} xFormat={tLabel} xTicks={4} series={[{ key: "cpu", name: "CPU", color: "var(--accent)" }]} data={hist.map((h) => ({ label: String(h.ts), values: { cpu: h.cpu } }))} />
+            <LiveChart height={130} max={100} format={percent} points={hist} values={usage} series={[{ key: "cpu", name: "CPU", color: "var(--accent)" }]} />
           </div>
         </Glass>
 
@@ -124,7 +129,7 @@ export default function PC() {
             </div>
           </div>
           <div style={{ marginTop: 14 + 48 }}>
-            <AreaChart height={130} max={100} format={(v) => `${v.toFixed(0)}%`} xFormat={tLabel} xTicks={4} series={[{ key: "ram", name: "RAM", color: "var(--accent)" }]} data={hist.map((h) => ({ label: String(h.ts), values: { ram: h.ram } }))} />
+            <LiveChart height={130} max={100} format={percent} points={hist} values={usage} series={[{ key: "ram", name: "RAM", color: "var(--accent)" }]} />
           </div>
         </Glass>
 
@@ -164,7 +169,7 @@ export default function PC() {
               </div>
               {i === 0 && (
                 <div style={{ marginTop: 14 }}>
-                  <AreaChart height={110} max={100} format={(v) => `${v.toFixed(0)}%`} xFormat={tLabel} xTicks={4} series={[{ key: "gpu", name: "GPU", color: "var(--accent)" }]} data={hist.map((h) => ({ label: String(h.ts), values: { gpu: h.gpu } }))} />
+                  <LiveChart height={110} max={100} format={percent} points={hist} values={usage} series={[{ key: "gpu", name: "GPU", color: "var(--accent)" }]} />
                 </div>
               )}
             </Glass>
@@ -183,16 +188,15 @@ export default function PC() {
             <Stat label="Envoyé (session)" value={bytes(s.network.totalTx)} />
           </div>
           <div style={{ marginTop: 14 }}>
-            <AreaChart
+            <LiveChart
               height={150}
-              format={(v) => speed(v)}
-              xFormat={tLabel}
-              xTicks={4}
+              format={speed}
+              points={hist}
+              values={traffic}
               series={[
                 { key: "rx", name: "Réception", color: "var(--cat-1)" },
                 { key: "tx", name: "Envoi", color: "var(--cat-2)", fill: false },
               ]}
-              data={hist.map((h) => ({ label: String(h.ts), values: { rx: h.rx, tx: h.tx } }))}
             />
           </div>
         </Glass>

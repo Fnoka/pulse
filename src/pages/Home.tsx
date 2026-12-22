@@ -20,12 +20,13 @@ import {
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { Sparkline } from "../components/charts";
+import { LiveChart } from "../components/LiveChart";
 import { Artwork, Transport } from "../components/MediaControls";
 import { AnimatedNumber, Delta, Tip } from "../components/ui";
 import { useFinanceSummary, useNow, useShopifyReport, useShopifyStatus, useUpcoming } from "../hooks/data";
 import { dailyQuote, eventColor } from "../lib/catalog";
 import { capitalize, delta, money, parseLocal } from "../lib/format";
-import { useApp, useLive, type WidgetId } from "../lib/store";
+import { useApp, useLive, type HistoryPoint, type WidgetId } from "../lib/store";
 
 const WIDGET_META: Record<WidgetId, { label: string; wide?: boolean; tall?: boolean }> = {
   revenue: { label: "Chiffre d'affaires du mois" },
@@ -226,6 +227,9 @@ function Meter({ label, value, sub }: { label: string; value: number | null; sub
   );
 }
 
+const cpuUsage = (h: HistoryPoint) => ({ cpu: h.cpu });
+const CPU_SERIES = [{ key: "cpu", name: "CPU", color: "var(--accent)" }];
+
 function PcWidget() {
   const go = useApp((s) => s.setPage);
   const s = useLive((st) => st.snapshot);
@@ -248,8 +252,8 @@ function PcWidget() {
             <Meter label="Carte graphique" value={g?.usage ?? null} sub={t(g?.temperatureC)} />
           </div>
           <div>
-            <div className="faint" style={{ fontSize: "0.74rem", marginBottom: 4 }}>CPU · 90 dernières mesures</div>
-            <Sparkline values={hist.map((h) => h.cpu)} max={100} height={86} />
+            <div className="faint" style={{ fontSize: "0.74rem", marginBottom: 4 }}>CPU · dernières mesures</div>
+            <LiveChart points={hist} values={cpuUsage} max={100} height={86} showAxis={false} series={CPU_SERIES} />
           </div>
         </div>
       )}

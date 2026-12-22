@@ -46,7 +46,7 @@ function monotonePath(pts: Pt[]): string {
   return d;
 }
 
-function niceMax(v: number): number {
+export function niceMax(v: number): number {
   if (v <= 0) return 1;
   const e = Math.pow(10, Math.floor(Math.log10(v)));
   const f = v / e;
