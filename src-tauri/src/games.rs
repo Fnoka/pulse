@@ -308,6 +308,7 @@ fn run(app: AppHandle) {
         let t = Tracker::new(full.pid, path, name, since.as_secs_f64());
         *state.active.lock() = Some(t.session.clone());
         state.playing.store(true, Ordering::Relaxed);
+        crate::jarvis::on_game_start(&app);
         tracker = Some(t);
         candidate = None;
     }
@@ -325,6 +326,40 @@ fn finish(app: &AppHandle, s: &GameSession) {
     }
 }
 
+fn read(conn: &rusqlite::Connection, filter: &str, args: &[&dyn rusqlite::ToSql]) -> AppResult<Vec<GameSession>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, path, name, started_at, duration_secs, cpu_avg, cpu_temp_max, gpu_avg, gpu_temp_max, ram_max, vram_max
+         FROM game_sessions WHERE {filter}"
+    ))?;
+    let rows = stmt
+        .query_map(args, |r| {
+            Ok(GameSession {
+                id: r.get(0)?,
+                path: r.get(1)?,
+                name: r.get(2)?,
+                started_at: r.get(3)?,
+                duration_secs: r.get(4)?,
+                cpu_avg: r.get(5)?,
+                cpu_temp_max: r.get(6)?,
+                gpu_avg: r.get(7)?,
+                gpu_temp_max: r.get(8)?,
+                ram_max: r.get(9)?,
+                vram_max: r.get(10)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Sessions commencées entre deux instants (ms), de la plus récente à la plus ancienne.
+pub fn between(db: &Db, from: i64, to: i64) -> AppResult<Vec<GameSession>> {
+    read(&db.0.lock(), "started_at >= ?1 AND started_at < ?2 ORDER BY started_at DESC", params![from, to])
+}
+
+pub fn active(app: &AppHandle) -> Option<GameSession> {
+    app.state::<GamesState>().active.lock().clone()
+}
+
 // ---------------- Commandes ----------------
 
 #[tauri::command]
@@ -334,27 +369,7 @@ pub fn games_state(db: State<'_, Db>, state: State<'_, GamesState>) -> AppResult
     let week = chrono::Utc::now().timestamp_millis() - 7 * 86_400_000;
     let (sessions, saved_week) = {
         let conn = db.0.lock();
-        let mut stmt = conn.prepare(
-            "SELECT id, path, name, started_at, duration_secs, cpu_avg, cpu_temp_max, gpu_avg, gpu_temp_max, ram_max, vram_max
-             FROM game_sessions WHERE id != ?1 ORDER BY started_at DESC LIMIT 20",
-        )?;
-        let rows = stmt
-            .query_map(params![current], |r| {
-                Ok(GameSession {
-                    id: r.get(0)?,
-                    path: r.get(1)?,
-                    name: r.get(2)?,
-                    started_at: r.get(3)?,
-                    duration_secs: r.get(4)?,
-                    cpu_avg: r.get(5)?,
-                    cpu_temp_max: r.get(6)?,
-                    gpu_avg: r.get(7)?,
-                    gpu_temp_max: r.get(8)?,
-                    ram_max: r.get(9)?,
-                    vram_max: r.get(10)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let rows = read(&conn, "id != ?1 ORDER BY started_at DESC LIMIT 20", params![current])?;
         let total: i64 = conn.query_row(
             "SELECT COALESCE(SUM(duration_secs), 0) FROM game_sessions WHERE started_at >= ?1 AND id != ?2",
             params![week, current],

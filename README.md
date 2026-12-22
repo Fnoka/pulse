@@ -24,6 +24,7 @@ src-tauri/src/
   finance.rs            transactions, budgets, synthèses, import CSV
   agenda.rs             événements + boucle de rappels (notifications natives)
   shopify.rs            client credentials / jeton, GraphQL Admin, ShopifyQL, repli commandes
+  jarvis/               assistant : consultations, contrôle des chiffres, Ollama, Steam, barre
   apps.rs, games.rs     applications gourmandes, mode jeu (desktop.rs : fenêtres Windows)
   system/               sysinfo + PDH/DXGI/D3DKMT (win.rs) + LibreHardwareMonitor WMI (lhm.rs)
   media/                GlobalSystemMediaTransportControls + Core Audio (win.rs)
@@ -79,6 +80,14 @@ Un ancien jeton `shpat_…` reste accepté. Sans ShopifyQL, Pulse calcule CA, co
 
 ### Applications gourmandes
 Top 5 par processeur, mémoire ou carte graphique, regroupé par application (mesuré uniquement quand la page PC est affichée). La croix demande une fermeture normale ; l'arrêt forcé n'est proposé que si l'application tourne encore. Windows et Pulse ne peuvent pas être fermés d'ici.
+
+### Jarvis (assistant, lecture seule)
+**Alt + J** ouvre une barre au-dessus des autres fenêtres, même quand Pulse est caché.
+- **Principe** : Pulse calcule, l'IA rédige. L'IA locale ([Ollama](https://ollama.com), `qwen3:8b` conseillé pour 8 Go de mémoire vidéo) choisit une consultation, reçoit des chiffres déjà mis en forme, puis chaque nombre de sa réponse est comparé aux données. En cas d'écart répété, Pulse répond lui-même.
+- **Sans IA** (partie en cours, Ollama fermé) : les questions courantes sont comprises par des règles simples.
+- **Pendant une partie** : le modèle est déchargé de la carte graphique. Les notes de mise à jour officielles viennent de l'interface publique de Steam ; seul le nom du jeu est envoyé.
+- **Rien n'est conservé** : la conversation reste en mémoire et s'efface après 10 minutes.
+- **Suite prévue** : Claude en renfort (avec accord à chaque envoi), puis actions, voix et mot d'activation. Les consultations déclarent un accès `Read` ou `Action` (`src-tauri/src/jarvis/tools.rs`) ; seules les lectures sont exécutées.
 
 ### Mode jeu
 Un jeu est reconnu après 10 s en plein écran s'il vient d'une bibliothèque connue (Steam, Epic, Xbox…) ou s'il utilise au moins 15 % de la carte graphique ; navigateurs et lecteurs vidéo sont exclus. Les parties de plus de 2 minutes sont enregistrées avec durée, usage moyen et températures maximales. Les mises à jour automatiques attendent la fin de la partie. Un jeu en mode fenêtré n'est pas détecté.

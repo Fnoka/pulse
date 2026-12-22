@@ -39,6 +39,12 @@ fn config(db: &Db) -> GoogleConfig {
         .unwrap_or_default()
 }
 
+/// Dernière erreur de synchronisation, si l'agenda est connecté.
+pub fn last_error(db: &Db) -> Option<String> {
+    let c = config(db);
+    c.error.filter(|_| c.connected)
+}
+
 fn save_config(db: &Db, c: &GoogleConfig) {
     if let Ok(v) = serde_json::to_value(c) {
         let _ = settings::set_raw(db, CONFIG_KEY, &v);

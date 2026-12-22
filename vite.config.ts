@@ -19,5 +19,7 @@ export default defineConfig({
     minify: "esbuild",
     sourcemap: false,
     chunkSizeWarningLimit: 900,
+    // Deux fenêtres : Pulse et la barre de Jarvis.
+    rollupOptions: { input: { main: "index.html", jarvis: "jarvis.html" } },
   },
 });

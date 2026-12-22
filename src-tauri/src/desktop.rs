@@ -43,6 +43,10 @@ mod imp {
         (!hwnd.is_invalid()).then(|| window_pid(hwnd)).filter(|p| *p != 0)
     }
 
+    pub fn is_foreground(hwnd: isize) -> bool {
+        unsafe { GetForegroundWindow() }.0 as isize == hwnd
+    }
+
     /// Fenêtre active si elle est en plein écran (exclusif ou sans bordure).
     pub fn fullscreen_foreground() -> Option<Fullscreen> {
         unsafe {

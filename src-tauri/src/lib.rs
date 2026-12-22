@@ -7,6 +7,7 @@ mod error;
 mod finance;
 mod games;
 mod google;
+mod jarvis;
 mod media;
 mod secrets;
 mod settings;
@@ -135,6 +136,16 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, event| {
+                    // Un seul raccourci global : la barre de Jarvis.
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        jarvis::window::toggle(app);
+                    }
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let dir = app.path().app_data_dir()?;
@@ -144,6 +155,7 @@ pub fn run() {
             app.manage(apps::AppsState::new());
             app.manage(games::GamesState::default());
             app.manage(media::MediaHandle::new());
+            app.manage(jarvis::JarvisState::new());
             app.manage(shopify::ShopifyState::new());
             app.manage(updater::UpdaterState::new(app.package_info().version.to_string()));
 
@@ -167,6 +179,7 @@ pub fn run() {
             agenda::start_reminder_loop(handle.clone());
             updater::start(handle.clone());
             google::start(handle.clone());
+            jarvis::start(&handle);
             announce_update(&handle);
 
             if !start_hidden {
@@ -180,6 +193,13 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
+            // La barre de Jarvis se cache dès qu'on clique ailleurs ; Alt+F4 la cache aussi.
+            WindowEvent::Focused(false) if window.label() == jarvis::window::LABEL => jarvis::window::on_blur(window.app_handle()),
+            WindowEvent::CloseRequested { api, .. } if window.label() == jarvis::window::LABEL => {
+                api.prevent_close();
+                jarvis::window::hide(window.app_handle());
+            }
+            _ if window.label() != "main" => {}
             WindowEvent::CloseRequested { api, .. } => {
                 let app = window.app_handle();
                 let to_tray = settings::ui_bool(&app.state::<db::Db>(), "closeToTray", true);
@@ -220,6 +240,17 @@ pub fn run() {
             system::system_snapshot,
             apps::apps_top,
             apps::app_close,
+            jarvis::jarvis_ask,
+            jarvis::jarvis_cancel,
+            jarvis::jarvis_reset,
+            jarvis::jarvis_open,
+            jarvis::jarvis_hide,
+            jarvis::jarvis_resize,
+            jarvis::jarvis_context,
+            jarvis::jarvis_status,
+            jarvis::jarvis_configure,
+            jarvis::jarvis_test,
+            jarvis::jarvis_pull,
             games::games_state,
             games::game_delete,
             games::game_ignore,

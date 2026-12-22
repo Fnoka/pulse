@@ -187,6 +187,22 @@ fn opening(db: &Db) -> FinanceOpening {
         })
 }
 
+pub fn currency(db: &Db) -> String {
+    opening(db).currency
+}
+
+/// Solde du compte à aujourd'hui.
+pub fn balance(db: &Db) -> AppResult<i64> {
+    let start = opening(db).balance_cents;
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    let moves: i64 = db.0.lock().query_row(
+        "SELECT COALESCE(SUM(CASE kind WHEN 'income' THEN amount_cents ELSE -amount_cents END), 0) FROM transactions WHERE date <= ?1",
+        params![today],
+        |r| r.get(0),
+    )?;
+    Ok(start + moves)
+}
+
 #[tauri::command]
 pub fn finance_get_opening(db: State<'_, Db>) -> AppResult<FinanceOpening> {
     Ok(opening(&db))
@@ -445,7 +461,8 @@ fn yes() -> bool {
     true
 }
 
-fn norm(s: &str) -> String {
+/// Minuscules sans accents, pour comparer des textes.
+pub fn norm(s: &str) -> String {
     s.to_lowercase()
         .replace(['é', 'è', 'ê'], "e")
         .replace(['à', 'â'], "a")

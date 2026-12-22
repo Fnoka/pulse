@@ -84,6 +84,30 @@ export interface GamesReport {
   ignored: number;
 }
 
+export interface JarvisBlock {
+  title: string;
+  headline: string;
+  lines: { label: string; value: string }[];
+  alerts: string[];
+  excerpt: string | null;
+  link: string | null;
+}
+export interface JarvisAnswer {
+  text: string;
+  /** ai : rédigé par l'IA locale et vérifié ; pulse : écrit par Pulse */
+  by: "ai" | "pulse";
+  note: string | null;
+  blocks: JarvisBlock[];
+}
+export interface JarvisStatus {
+  config: { enabled: boolean; shortcut: string; model: string };
+  shortcutError: string | null;
+  version: string | null;
+  models: { name: string; size: number; tools: boolean; thinking: boolean }[];
+  used: string | null;
+  suggested: { name: string; hint: string }[];
+}
+
 export interface MediaSession {
   id: string;
   appName: string;

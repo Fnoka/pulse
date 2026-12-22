@@ -77,6 +77,10 @@ const COLS: &str = "id, title, description, category, start, end, all_day, remin
 /// Événements qui chevauchent l'intervalle [from, to).
 #[tauri::command]
 pub fn agenda_list(db: State<'_, Db>, from: String, to: String) -> AppResult<Vec<Event>> {
+    between(&db, &from, &to)
+}
+
+pub fn between(db: &Db, from: &str, to: &str) -> AppResult<Vec<Event>> {
     let conn = db.0.lock();
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLS} FROM events WHERE start < ?2 AND end >= ?1 ORDER BY start"

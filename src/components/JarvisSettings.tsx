@@ -1,0 +1,184 @@
+import { Activity, CircleCheck, Download, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { errorMessage, invoke, isTauri, listen, openExternal } from "../lib/ipc";
+import { useApp } from "../lib/store";
+import type { JarvisStatus } from "../lib/types";
+import { Banner, CardTitle, Glass, Pending, Switch } from "./ui";
+
+interface TestResult {
+  model: string;
+  loadSeconds: number;
+  seconds: number;
+  gpu: number | null;
+  answer: string | null;
+  ok: boolean;
+}
+
+function Row({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="row" style={{ justifyContent: "space-between", padding: "0.75rem 0", borderBottom: "1px solid var(--line)", gap: "1rem" }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: "0.88rem", fontWeight: 540 }}>{label}</div>
+        {hint && <div className="faint" style={{ fontSize: "0.76rem", marginTop: 2, lineHeight: 1.45 }}>{hint}</div>}
+      </div>
+      <div style={{ flexShrink: 0 }}>{children}</div>
+    </div>
+  );
+}
+
+const pretty = (s: string) => s.replace(/Key(?=[A-Z]$)/, "").replace(/Digit(?=\d$)/, "").replace("Control", "Ctrl").replace("Shift", "Maj").replace("Space", "Espace").split("+").join(" + ");
+
+/** Combinaison pressée, au format attendu par Tauri. Au moins Ctrl, Alt ou Windows. */
+function combo(e: KeyboardEvent): string | null {
+  if (["Control", "Alt", "Shift", "Meta", "AltGraph"].includes(e.key)) return null;
+  if (!e.ctrlKey && !e.altKey && !e.metaKey && !/^F\d+$/.test(e.code)) return null;
+  // La touche telle qu'elle est écrite sur le clavier (AZERTY compris), sinon sa position.
+  const letter = /^[a-z]$/i.test(e.key) ? `Key${e.key.toUpperCase()}` : e.code;
+  return [e.ctrlKey && "Control", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super", letter].filter(Boolean).join("+");
+}
+
+function Shortcut({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [listening, setListening] = useState(false);
+  useEffect(() => {
+    if (!listening) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") return setListening(false);
+      const c = combo(e);
+      if (!c) return;
+      setListening(false);
+      onChange(c);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [listening, onChange]);
+  return (
+    <button className="btn sm num" onClick={() => setListening(!listening)} style={{ minWidth: 110 }}>
+      {listening ? "Appuyez sur les touches…" : pretty(value)}
+    </button>
+  );
+}
+
+/** Réglages de Jarvis : raccourci, modèle local, test. */
+export function JarvisSettings({ delay = 0 }: { delay?: number }) {
+  const { toast, fail } = useApp();
+  const [s, setS] = useState<JarvisStatus | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState<TestResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pull, setPull] = useState<{ model: string; progress: number } | null>(null);
+
+  const load = useCallback(() => invoke<JarvisStatus | null>("jarvis_status").then((r) => r && setS(r)).catch(() => {}), []);
+  useEffect(() => {
+    load();
+    const off = listen<{ model: string; progress: number }>("jarvis://pull", setPull);
+    return () => {
+      off.then((f) => f());
+    };
+  }, [load]);
+
+  const change = async (patch: Partial<JarvisStatus["config"]>) => {
+    if (!s) return;
+    try {
+      await invoke("jarvis_configure", { value: { ...s.config, ...patch } });
+      setS({ ...s, config: { ...s.config, ...patch }, shortcutError: null });
+      if ("model" in patch) setResult(null);
+    } catch (e) {
+      fail(e);
+    }
+    load();
+  };
+
+  const test = async () => {
+    setTesting(true);
+    setResult(null);
+    setError(null);
+    try {
+      setResult(await invoke<TestResult>("jarvis_test"));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setTesting(false);
+      load();
+    }
+  };
+
+  const download = async (model: string) => {
+    setPull({ model, progress: 0 });
+    try {
+      await invoke("jarvis_pull", { model });
+      toast(`${model} est installé`, "ok");
+    } catch (e) {
+      fail(e);
+    } finally {
+      setPull(null);
+      load();
+    }
+  };
+
+  if (!s) return null;
+  const usable = s.models.filter((m) => m.tools);
+  const missing = s.suggested.filter((x) => !s.models.some((m) => m.name === x.name));
+  const chosen = usable.some((m) => m.name === s.config.model) ? s.config.model : "";
+
+  return (
+    <Glass delay={delay}>
+      <CardTitle icon={<Activity size={15} />} right={<button className="btn ghost sm" disabled={!isTauri || !s.config.enabled} onClick={() => invoke("jarvis_open").catch(fail)}>Ouvrir la barre</button>}>
+        Jarvis
+      </CardTitle>
+      <Row label="Assistant activé" hint="Il lit vos données pour répondre, sans jamais rien modifier">
+        <Switch on={s.config.enabled} onChange={(v) => change({ enabled: v })} label="Assistant activé" />
+      </Row>
+      <Row label="Raccourci" hint={s.shortcutError ? <span style={{ color: "var(--warn)" }}>{s.shortcutError}</span> : "Ouvre la barre, même quand Pulse est caché"}>
+        <Shortcut value={s.config.shortcut} onChange={(shortcut) => change({ shortcut })} />
+      </Row>
+      <Row label="IA locale (Ollama)" hint={s.version ? `Version ${s.version}. Vos données restent sur ce PC.` : "Ollama ne répond pas : ouvrez l'application Ollama, puis actualisez"}>
+        {s.version ? <span className="badge ok">Connectée</span> : (
+          <div className="row">
+            <button className="btn ghost sm" onClick={() => openExternal("https://ollama.com/download").catch(() => {})}>Installer</button>
+            <button className="btn sm" onClick={load}><RefreshCw size={13} /> Actualiser</button>
+          </div>
+        )}
+      </Row>
+      {s.version && (
+        <Row label="Modèle" hint={s.used ? (chosen ? "Choisi par vous" : `Choix automatique : ${s.used}`) : "Aucun modèle compatible : téléchargez-en un ci-dessous"}>
+          <select className="input" style={{ width: 200, height: "1.95rem", padding: "0 0.6rem", fontSize: "0.8rem" }} value={chosen} onChange={(e) => change({ model: e.target.value })} disabled={!usable.length} aria-label="Modèle">
+            <option value="">Automatique</option>
+            {usable.map((m) => (
+              <option key={m.name} value={m.name}>{m.name} ({(m.size / 1e9).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} Go)</option>
+            ))}
+          </select>
+        </Row>
+      )}
+      {s.version && missing.map((m) => (
+        <Row key={m.name} label={m.name} hint={pull?.model === m.name ? (
+          <span className="bar" style={{ display: "block", width: 220, height: 4, marginTop: 6 }}><i style={{ width: `${pull.progress * 100}%` }} /></span>
+        ) : `Modèle conseillé : ${m.hint}`}>
+          <button className="btn sm" disabled={pull != null} onClick={() => download(m.name)}>
+            <Download size={13} /> {pull?.model === m.name ? `${Math.round(pull.progress * 100)} %` : "Télécharger"}
+          </button>
+        </Row>
+      ))}
+      {s.version && (
+        <Row label="Test de connexion" hint="Pose une question d'essai à l'IA locale et vérifie sa réponse">
+          <button className="btn sm" onClick={test} disabled={testing || !s.used}>
+            <CircleCheck size={13} /> {testing ? "Test en cours…" : "Tester"}
+          </button>
+        </Row>
+      )}
+      {error && <div style={{ marginTop: 10 }}><Banner kind="err">{error}</Banner></div>}
+      {result && (
+        <div style={{ marginTop: 10 }}>
+          <Banner kind={result.ok && (result.gpu ?? 1) > 0.98 ? "info" : "warn"}>
+            {result.ok ? `${result.model} a répondu juste en ${result.seconds.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} s (chargement : ${result.loadSeconds.toLocaleString("fr-FR", { maximumFractionDigits: 1 })} s). ` : `${result.model} fonctionne, mais sa réponse d'essai n'était pas fiable. Essayez un autre modèle. `}
+            {result.gpu != null && (result.gpu > 0.98 ? "Il tient entièrement sur la carte graphique." : `Seulement ${Math.round(result.gpu * 100)} % tient sur la carte graphique : un modèle plus petit sera plus rapide.`)}
+          </Banner>
+        </div>
+      )}
+      <Row label="Claude en renfort" hint="Pour les questions difficiles, avec votre accord à chaque envoi">
+        <Pending>Prochaine version</Pending>
+      </Row>
+    </Glass>
+  );
+}

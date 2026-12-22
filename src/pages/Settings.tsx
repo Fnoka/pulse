@@ -5,6 +5,7 @@ import { Bell, CloudDownload, Database, Download, Eye, EyeOff, GripVertical, Inf
 import { useEffect, useState, type ReactNode } from "react";
 import { GoogleCalendarConnect } from "../components/GoogleCalendar";
 import { PAGES } from "../components/Shell";
+import { JarvisSettings } from "../components/JarvisSettings";
 import { CardTitle, Confirm, Glass, Pending, Range, Seg, Switch } from "../components/ui";
 import { notify, useShopifyStatus } from "../hooks/data";
 import { errorMessage, invoke, isTauri, pickFile, pickSavePath } from "../lib/ipc";
@@ -291,6 +292,8 @@ export default function Settings() {
               </Status>
             </Row>
           </Glass>
+
+          <JarvisSettings delay={0.06} />
 
           <Glass delay={0.08}>
             <CardTitle icon={<Power size={15} />}>Système</CardTitle>

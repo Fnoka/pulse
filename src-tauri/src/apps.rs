@@ -170,7 +170,7 @@ fn top(list: &[AppUsage], value: impl Fn(&AppUsage) -> f64) -> Vec<AppUsage> {
     v
 }
 
-fn report(app: &AppHandle) -> AppsReport {
+pub fn report(app: &AppHandle) -> AppsReport {
     let state = app.state::<AppsState>();
     let gpu = system::gpu_by_pid(app);
     let mut inner = state.0.lock();

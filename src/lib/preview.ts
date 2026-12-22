@@ -134,6 +134,29 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "settings_get": return (mem[a.key] ?? null) as T;
     case "settings_set": mem[a.key] = a.value; return null as T;
     case "system_snapshot": return snapshot() as T;
+    case "jarvis_context": return { game: new URLSearchParams(location.search).has("jeu") ? "Marvel Rivals" : null } as T;
+    case "jarvis_status": return {
+      config: (mem.jarvis ??= { enabled: true, shortcut: "Alt+J", model: "" }), shortcutError: null, version: "0.9.2",
+      models: [{ name: "qwen3:8b", size: 5.2e9, tools: true, thinking: true }], used: "qwen3:8b",
+      suggested: [{ name: "qwen3:8b", hint: "5,2 Go, le plus fiable" }, { name: "qwen3:4b", hint: "2,5 Go, plus rapide et plus léger" }],
+    } as T;
+    case "jarvis_configure": mem.jarvis = a.value; return null as T;
+    case "jarvis_test":
+      await new Promise((r) => setTimeout(r, 900));
+      return { model: "qwen3:8b", loadSeconds: 4.2, seconds: 1.8, gpu: 1, answer: "74,50 €", ok: true } as T;
+    case "jarvis_ask": {
+      await new Promise((r) => setTimeout(r, 700));
+      const block = (title: string, lines: [string, string][], more = {}) => ({ title, headline: "", lines: lines.map(([label, value]) => ({ label, value })), alerts: [], excerpt: null, link: null, ...more });
+      if (/buff|nerf/i.test(a.question))
+        return {
+          text: "Dernière mention de « Hela » dans Marvel Rivals : « Version 5.5 Patch Notes », du 18 décembre.", by: "pulse",
+          note: "Partie en cours : je réponds sans l'IA, pour laisser la carte graphique au jeu.",
+          blocks: [block("Notes de mise à jour, Marvel Rivals", [], { excerpt: "Hela\n- Damage reduced from 75 to 70.\n- Range increased to 40m.", link: "https://store.steampowered.com/" })],
+        } as T;
+      if (/restaurant/i.test(a.question))
+        return { text: "74,50 € en restaurants ce mois-ci, en 2 opérations : 24,50 € de plus que le mois dernier à la même date. Votre budget de 60,00 € n'y a pas survécu.", by: "ai", note: null, blocks: [block("Finances, ce mois-ci", [["Dépensé", "74,50 €"], ["Le mois dernier à la même date", "50,00 €"], ["Écart", "+24,50 € (+49,0 %)"], ["20 décembre, Sushi", "32,00 €"]], { alerts: ["Le budget Restaurants est dépassé de 14,50 €."] })] } as T;
+      return { text: "Votre boutique a réalisé 1 240,50 € ce mois-ci en 18 commandes, et vos dépenses atteignent 1 078,59 €. Depuis hier soir : 2 nouvelles commandes, pour 84,00 €. À surveiller : le budget Restaurants est dépassé, et un point fournisseur vous attend à 14:00.", by: "ai", note: null, blocks: [block("Résumé", [["Chiffre d'affaires du mois", "1 240,50 €"], ["Commandes du mois", "18"], ["Dépenses du mois", "1 078,59 €"], ["PC", "processeur à 12 %, carte graphique à 4 %, mémoire à 44 %"]], { alerts: ["Budget Restaurants dépassé : 74,50 € sur 60,00 €."] })] } as T;
+    }
     case "apps_top": {
       const top = (f: (x: AppUsage) => number) => [...apps].filter((x) => f(x) > 0).sort((x, y) => f(y) - f(x)).slice(0, 5);
       return { cpu: top((x) => x.cpu), memory: top((x) => x.memory), gpu: top((x) => x.gpu ?? 0) } as T;

@@ -184,8 +184,8 @@ pub fn start(app: AppHandle) {
                 next_check = Instant::now() + CHECK_EVERY;
             }
             let has_pending = st.pending.lock().is_some();
-            // Jamais pendant une partie : l'installateur ferait sortir le jeu du plein écran.
-            if has_pending && auto && !crate::games::is_playing(&app) {
+            // Jamais pendant une partie (l'installateur ferait sortir le jeu du plein écran) ni pendant une question à Jarvis.
+            if has_pending && auto && !crate::games::is_playing(&app) && !crate::jarvis::window::is_open(&app) {
                 let visible = system::is_window_visible(&app);
                 let (postponed, install_at) = {
                     let s = st.status.lock();
