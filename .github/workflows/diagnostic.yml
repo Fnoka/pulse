@@ -60,6 +60,10 @@ jobs:
           $voix = "$env:LOCALAPPDATA\app.pulse.dashboard\voix"
           New-Item -ItemType Directory -Force $voix | Out-Null
           if (Test-Path voix) { Copy-Item voix\* $voix -Recurse }
+          # Autorise le pilotage de la fenêtre (la variable d'environnement est ignorée en administrateur).
+          $reg = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+          New-Item $reg -Force | Out-Null
+          Set-ItemProperty $reg "pulse.exe" "--remote-debugging-port=9222 --remote-allow-origins=*"
           npm install --no-save --no-package-lock --prefix .github/essai playwright-core 2>&1 | Select-Object -Last 1
           node .github/essai/pilote.mjs $env:EXE ${{ matrix.version }}
           $code = $LASTEXITCODE

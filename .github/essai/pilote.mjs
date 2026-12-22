@@ -7,12 +7,12 @@ import { chromium } from "playwright-core";
 const [exe, mode] = process.argv.slice(2);
 const old = mode === "ancienne";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-let page, child, ended = null, crashed = false;
+let page, child, ended = null, crashed = false, failed = 0;
 
 async function start() {
   ended = null;
   const err = openSync("err.txt", "a");
-  child = spawn(exe, [], { stdio: ["ignore", err, err], env: { ...process.env, RUST_BACKTRACE: "1", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" } });
+  child = spawn(exe, [], { stdio: ["ignore", err, err], env: { ...process.env, RUST_BACKTRACE: "1" } });
   child.on("exit", (code, signal) => (ended = code === null ? signal : "0x" + (code >>> 0).toString(16)));
   page = null;
   let last = "";
@@ -39,6 +39,7 @@ async function step(name, job) {
     note = (await job()) ?? "";
   } catch (e) {
     note = "ÉCHEC : " + e.message.split("\n")[0];
+    failed++;
   }
   await wait(500);
   crashed = ended !== null;
@@ -58,6 +59,7 @@ const quit = async () => {
 };
 
 await step("premier lancement", async () => { await start(); await wait(18000); });
+if (!page) process.exit(2); // rien à piloter : l'essai ne vaut rien
 await step("voix, état", () => call("voice_status"));
 await step("prénom", async () => { const ui = JSON.parse(await call("settings_get", { key: "ui" })) ?? {}; return call("settings_set", { key: "ui", value: { ...ui, userName: "Léa" } }); });
 await step("OK Jarvis activé", async () => { const r = await voice({ wake: true }); await wait(8000); return r + " " + (await call("voice_status")); });
@@ -76,4 +78,4 @@ for (let i = 1; i <= 4; i++) {
 }
 await step("attente finale", () => wait(8000));
 if (!crashed) child.kill();
-process.exit(crashed ? 1 : 0);
+process.exit(crashed ? 1 : failed ? 2 : 0);
