@@ -70,6 +70,7 @@ windows = { version = "0.58", features = [
   "Win32_Storage_FileSystem",
   "Win32_Graphics_Dwm",
 ] }
+winreg = "0.55"
 
 [target.'cfg(not(windows))'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service"] }

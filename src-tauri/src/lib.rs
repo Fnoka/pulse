@@ -8,6 +8,7 @@ mod finance;
 mod games;
 mod google;
 mod jarvis;
+mod launcher;
 mod media;
 mod secrets;
 mod settings;
@@ -151,6 +152,7 @@ pub fn run() {
             app.manage(games::GamesState::default());
             app.manage(media::MediaHandle::new());
             app.manage(jarvis::JarvisState::new());
+            app.manage(launcher::LauncherState::default());
             app.manage(jarvis::voice::VoiceState::new());
             app.manage(shopify::ShopifyState::new());
             app.manage(updater::UpdaterState::new(app.package_info().version.to_string()));
@@ -176,6 +178,7 @@ pub fn run() {
             updater::start(handle.clone());
             google::start(handle.clone());
             jarvis::start(&handle);
+            launcher::start(&handle);
             announce_update(&handle);
 
             if !start_hidden {
@@ -238,6 +241,9 @@ pub fn run() {
             apps::app_close,
             jarvis::jarvis_ask,
             jarvis::jarvis_cancel,
+            launcher::launcher_status,
+            launcher::launcher_refresh,
+            launcher::launcher_configure,
             jarvis::jarvis_action_confirm,
             jarvis::jarvis_action_drop,
             jarvis::jarvis_action_undo,

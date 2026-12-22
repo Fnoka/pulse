@@ -46,6 +46,10 @@ pub enum Request {
     Setting { area: &'static str, key: &'static str, value: Value, label: &'static str, shown: String },
     Media(MediaAsk),
     Page(&'static str),
+    /// Application, jeu ou site à ouvrir. `web` : un site a été demandé explicitement.
+    Open { name: String, web: bool },
+    /// Recherche sur internet, ou sur YouTube.
+    Search { what: String, youtube: bool },
     Undo,
 }
 
@@ -472,6 +476,9 @@ fn parse_one(q: &str, today: NaiveDate) -> Option<Request> {
     if let Some(x) = page(&p) {
         return Some(Request::Page(x));
     }
+    if let Some(x) = launch(q, &p) {
+        return Some(x);
+    }
 
     let money = is(&p, MONEY) || is(&p, &["euro", "euros", "balles"]) || digits.contains('€');
     let event = is(&p, EVENTS) || EVENTS.iter().any(|e| p.contains(&format!(" {e}s ")));
@@ -613,14 +620,68 @@ fn media(p: &str) -> Option<MediaAsk> {
     if song && (like(p, OFF) || is(p, &["plus de musique", "plus de son", "assez"])) {
         return Some(MediaAsk::Pause);
     }
-    if song && !is(p, &["volume", "son"]) && (like(p, ON) || is(p, &["de la musique"])) && !like(p, &["ouvr"]) {
+    // « Lance Spotify » ouvre l'application ; « lance la musique » reprend la lecture.
+    let named = is(p, &["spotify", "deezer"]) && !is(p, &["musique", "lecture", "chanson", "playlist"]);
+    if song && !named && !is(p, &["volume", "son"]) && (like(p, ON) || is(p, &["de la musique"])) && !like(p, &["ouvr"]) {
         return Some(MediaAsk::Play);
     }
     None
 }
 
+/// « Ouvre Spotify », « lance Rocket League », « va sur YouTube », « cherche des recettes sur internet ».
+fn launch(q: &str, p: &str) -> Option<Request> {
+    re!(WHERE, r"\b(?:sur|avec) (internet|google|le web|le net|youtube|you tube)\b");
+    re!(POLITE, r"^(?:ok |okay |jarvis |est-ce que |tu peux |peux-tu |pourrais-tu |tu pourrais |vous pouvez |pouvez-vous |je veux |je voudrais |j'aimerais |maintenant )+");
+    re!(OPEN, r"^(ouvre[sz]?|ouvrir|ouvrez|lance[srz]?|lancer|lancez|demarre[srz]?|execute[rz]?|joue[rz]?|jouer|va|vas|aller|emmene|affiche[rz]?|connecte|mets?|mettre)(?:-moi| moi)?\b");
+    let mut ph = Phrase::new(q);
+    while ph.take(&PLEASE).is_some() {}
+    // Ponctuation et politesse en tête.
+    let tidy = |ph: &Phrase| -> (String, String) {
+        let o: String = ph.orig.iter().collect();
+        let o = o.replace([',', '!', '?'], " ").split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches('.').to_string();
+        let n: String = o.chars().map(|c| norm(&c.to_string()).chars().next().unwrap_or(c)).collect();
+        let k = POLITE.find(&n).map(|m| n[..m.end()].chars().count()).unwrap_or(0);
+        (o.chars().skip(k).collect(), n.chars().skip(k).collect())
+    };
+    if like(p, &["cherch", "recherch", "trouv"]) {
+        let g = ph.take(&WHERE)?;
+        let what = ph.label(&["cherche", "chercher", "cherches", "recherche", "rechercher", "trouve", "trouver", "google", "infos"]);
+        return (!what.is_empty()).then_some(Request::Search { what, youtube: g[1].as_deref().unwrap_or("").starts_with("you") });
+    }
+    let (orig, plain) = tidy(&ph);
+    let m = OPEN.captures(&plain)?;
+    let verb = m[1].to_string();
+    let rest: String = orig.chars().skip(plain[..m.get(0)?.end()].chars().count()).collect();
+    let site = is(p, &["site", "page web", "site web", "internet"]) || p.contains(" va sur ") || p.contains(" vas sur ") || p.contains(" aller sur ");
+    const FILL: &[&str] = &["le", "la", "les", "l", "un", "une", "mon", "ma", "mes", "de", "du", "des", "d", "sur", "a", "au", "aux", "jeu", "application", "appli", "app", "logiciel", "programme", "site", "page", "web", "internet", "partie", "moi", "s"];
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let skip = words.iter().take_while(|w| FILL.contains(&norm(w).as_str())).count();
+    let mut name = words[skip..].join(" ");
+    for k in ["l'", "L'", "d'", "l’", "d’"] {
+        name = name.strip_prefix(k).unwrap_or(&name).to_string();
+    }
+    let name = name.trim_start_matches("application ").trim_start_matches("appli ").trim_matches(|c: char| matches!(c, '«' | '»' | '"' | ' ')).to_string();
+    let shape = flat(&name);
+    // « Mets Netflix », « joue à Hades », « va sur… » : seulement pour un nom, pas pour tout le reste.
+    let usual = match verb.as_str() {
+        v if v.starts_with("met") => is(&shape, &["spotify", "deezer", "youtube", "netflix", "twitch", "disney", "discord", "crunchyroll"]),
+        v if v.starts_with("jou") => rest.trim_start().starts_with(['à', 'a']) || rest.trim_start().starts_with("au "),
+        "va" | "vas" | "aller" | "emmene" | "connecte" => site,
+        v if v.starts_with("affich") => site,
+        _ => true,
+    };
+    let few = shape.split_whitespace().count();
+    if !usual || name.is_empty() || few > 6 || is(&shape, MONEY) {
+        return None;
+    }
+    Some(Request::Open { name, web: site })
+}
+
 fn page(p: &str) -> Option<&'static str> {
-    if !(like(p, &["ouvr", "retourn"]) || is(p, &["va", "aller"]) || (like(p, &["affich", "montr"]) && is(p, &["page"]))) || is(p, &["site", "internet", "google", "application"]) {
+    if like(p, &["optimis", "nettoi", "nettoy", "acceler"]) && is(p, &["pc", "ordi", "ordinateur", "windows", "connexion", "internet", "disque", "disques", "stockage", "systeme", "composants"]) {
+        return Some("optimize");
+    }
+    if !(like(p, &["ouvr", "retourn"]) || is(p, &["va", "aller"]) || (like(p, &["affich", "montr"]) && is(p, &["page"]))) || is(p, &["site", "internet", "google", "application", "windows"]) {
         return None;
     }
     const PAGES: &[(&str, &[&str])] = &[
@@ -717,6 +778,7 @@ const INTENTS: &[(&str, &str)] = &[
     ("reponse_vocale_activer", "active la réponse vocale"),
     ("reponse_vocale_couper", "désactive la réponse vocale"),
     ("annuler_derniere_action", "annule"),
+    ("optimiser_le_pc", "optimise mon pc"),
 ];
 
 /// Consigne donnée à l'IA locale quand Pulse n'a pas compris la phrase.
@@ -724,13 +786,13 @@ pub const ROUTER: &str = "Tu devines ce que veut l'utilisateur d'une application
 Choisis une seule action. Si la phrase est une question, une remarque ou une demande d'information, action = \"question\". \
 Si c'est un ordre qu'aucune action ne couvre, action = \"impossible\". \
 Recopie les mots de la phrase tels quels dans les champs, sans les convertir ni les compléter, et laisse vide (\"\") ce qui n'est pas dit. \
-« nom » : le libellé ou le titre, sans verbe, date ni montant. Les champs « nouveau_ » et « nouvelle_ » servent seulement à une modification.\n\
+« nom » : le libellé, le titre, l'application, le site ou la recherche, sans verbe, date ni montant. Les champs « nouveau_ » et « nouvelle_ » servent seulement à une modification.\n\
 Exemples : « fais taire cette chanson » : musique_pause. « j'entends rien » : volume_monter. « ça pique les yeux » : theme_sombre. \
 « combien il me reste ? » : question. « commande une pizza » : impossible. « colle un truc chez le coiffeur jeudi 14h » : ajouter_evenement, nom « coiffeur », date « jeudi », heure « 14h ».";
 
 pub fn fields_schema() -> Value {
     let s = json!({ "type": "string" });
-    let mut actions = vec!["question", "impossible", "ajouter_transaction", "supprimer_transaction", "modifier_transaction", "ajouter_evenement", "supprimer_evenement", "deplacer_evenement"];
+    let mut actions = vec!["question", "impossible", "ajouter_transaction", "supprimer_transaction", "modifier_transaction", "ajouter_evenement", "supprimer_evenement", "deplacer_evenement", "ouvrir_application_ou_jeu", "ouvrir_site", "chercher_sur_internet"];
     actions.extend(INTENTS.iter().map(|(k, _)| *k));
     json!({
         "type": "object",
@@ -772,6 +834,8 @@ pub fn from_fields(v: &Value, question: &str, today: NaiveDate) -> Option<Reques
             };
             Request::AddTx { kind, cents: amount("montant"), category: category.filter(|_| kind == "expense"), label: capital(&name), date: date("date", false).unwrap_or(today) }
         }
+        "ouvrir_application_ou_jeu" | "ouvrir_site" if !name.is_empty() => Request::Open { web: v["action"] == "ouvrir_site", name },
+        "chercher_sur_internet" if !name.is_empty() => Request::Search { what: name, youtube: false },
         "supprimer_transaction" => Request::RemoveTx(target(false)),
         "modifier_transaction" => Request::EditTx { target: target(false), cents: amount("nouveau_montant"), category, date: date("nouvelle_date", false) },
         "ajouter_evenement" => Request::AddEvent { title: capital(&name), date: date("date", true), time: time("heure"), end: None, minutes: None },
@@ -933,6 +997,24 @@ mod tests {
         ] {
             assert!(matches!(p(q), Some(Request::Setting { key: k, value: v, .. }) if k == key && v == value), "{q} : {:?}", p(q));
         }
+        for (q, name, web) in [
+            ("ouvre Spotify", "Spotify", false),
+            ("Lance Rocket League", "Rocket League", false),
+            ("tu peux ouvrir l'application Discord ?", "Discord", false),
+            ("Jarvis, lance-moi le jeu Hades II s'il te plaît", "Hades II", false),
+            ("démarre Google Chrome.", "Google Chrome", false),
+            ("va sur YouTube", "YouTube", true),
+            ("ouvre le site de la SNCF", "SNCF", true),
+            ("ouvre la page web leboncoin point fr", "leboncoin point fr", true),
+            ("mets Netflix", "Netflix", false),
+            ("je veux jouer à Marvel Rivals", "Marvel Rivals", false),
+            ("lance une partie de Valorant", "Valorant", false),
+        ] {
+            assert_eq!(p(q), Some(Request::Open { name: name.into(), web }), "{q}");
+        }
+        assert_eq!(p("cherche des recettes de crêpes sur internet"), Some(Request::Search { what: "recettes de crêpes".into(), youtube: false }));
+        assert_eq!(p("cherche lofi hip hop sur YouTube"), Some(Request::Search { what: "lofi hip hop".into(), youtube: true }));
+        assert_eq!(p("nettoie mon PC"), Some(Request::Page("optimize")));
         assert_eq!(p("ouvre l'agenda"), Some(Request::Page("agenda")));
         assert_eq!(p("ouvre les paramètres"), Some(Request::Page("settings")));
     }
@@ -957,7 +1039,7 @@ mod tests {
             assert_eq!(p(q), None, "{q}");
             assert!(!wants_action(q), "{q}");
         }
-        for q in ["ouvre Spotify", "supprime tout", "tu peux modifier mon salaire ?", "Ajoute un truc"] {
+        for q in ["ferme tout", "supprime tout", "tu peux modifier mon salaire ?", "Ajoute un truc"] {
             assert!(wants_action(q), "{q}");
         }
     }

@@ -584,7 +584,7 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
     if asked.is_empty() {
         // Un ordre non compris ne va pas à l'IA : elle pourrait prétendre l'avoir exécuté.
         return Ok((order || impossible).then(|| {
-            say("Je ne sais pas encore faire cela, donc je n'ai rien changé. Je peux gérer vos dépenses, votre agenda, vos budgets, la musique et les réglages de Pulse. Dites-le avec vos mots, par exemple : « note 25 € de resto hier ».".into())
+            say("Je ne sais pas encore faire cela, donc je n'ai rien changé. Je peux gérer vos dépenses, votre agenda, vos budgets, la musique, les réglages de Pulse, et ouvrir vos applications, vos jeux ou un site. Dites-le avec vos mots, par exemple : « note 25 € de resto hier ».".into())
         }));
     }
     if asked == [command::Request::Undo] {
@@ -596,7 +596,12 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
     let (mut said, mut plans, mut exclusive) = (vec![], vec![], false);
     let several = asked.len() > 1;
     for r in asked {
-        let p = actions::prepare(&db, r, now)?;
+        // La recherche d'une application peut relire le menu Démarrer : hors du fil principal.
+        let (handle, request) = (app.clone(), r.clone());
+        let p = match tauri::async_runtime::spawn_blocking(move || actions::resolve(&handle, &request)).await.ok().flatten() {
+            Some(p) => p,
+            None => actions::prepare(&db, r, now)?,
+        };
         if p.exclusive && several {
             said.push("Une partie de la demande correspond à plusieurs éléments : redemandez-la seule.".to_string());
             continue;
@@ -611,7 +616,7 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
         said.insert(0, "Voici ce que je vais faire.".into());
     }
     // Sans conséquence sur les données (musique, apparence, page) : fait tout de suite.
-    if !plans.is_empty() && plans.iter().all(|p| p.now) {
+    if !plans.is_empty() && !exclusive && plans.iter().all(|p| p.now) {
         let (text, undo) = run_plans(app, &plans)?;
         return Ok(Some(Answer { undo, ..say(text) }));
     }

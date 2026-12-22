@@ -11,7 +11,7 @@ use crate::{
     db::Db,
     error::{AppError, AppResult},
     finance::{self, norm, Transaction, TxInput},
-    media, settings,
+    launcher, media, settings,
 };
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use rusqlite::{params, params_from_iter, types::Value as Sql};
@@ -35,6 +35,8 @@ pub enum Op {
     Setting { area: &'static str, key: &'static str, value: Value },
     Media(MediaAsk),
     Page(&'static str),
+    Open(launcher::Entry),
+    Browse(launcher::Page),
 }
 
 /// Fiche montrée à l'écran.
@@ -71,7 +73,7 @@ fn line(label: &str, value: impl Into<String>) -> Line {
 
 fn plan(title: impl Into<String>, lines: Vec<Line>, button: &'static str, op: Op) -> Plan {
     let danger = matches!(op, Op::DeleteTx(_) | Op::DeleteEvent(_)) || matches!(op, Op::Budget(_, 0));
-    let now = matches!(op, Op::Media(_) | Op::Page(_)) || matches!(&op, Op::Setting { key, .. } if matches!(*key, "theme" | "accent" | "motion" | "scale" | "volume"));
+    let now = matches!(op, Op::Media(_) | Op::Page(_) | Op::Open(_) | Op::Browse(_)) || matches!(&op, Op::Setting { key, .. } if matches!(*key, "theme" | "accent" | "motion" | "scale" | "volume"));
     Plan { card: Card { id: uuid::Uuid::new_v4().to_string(), title: title.into(), lines, danger, button }, op, now }
 }
 
@@ -331,8 +333,51 @@ pub fn prepare(db: &Db, r: Request, now: NaiveDateTime) -> AppResult<Prepared> {
         }
         Request::Media(m) => Prepared::one("", plan("", vec![], "", Op::Media(m))),
         Request::Page(p) => Prepared::one("", plan("", vec![], "", Op::Page(p))),
-        Request::Undo => Prepared::default(),
+        // Traités par `resolve`, qui a besoin de la liste des applications.
+        Request::Open { .. } | Request::Search { .. } | Request::Undo => Prepared::default(),
     })
+}
+
+/// Trouve l'application, le jeu ou le site demandé.
+pub fn resolve(app: &AppHandle, r: &Request) -> Option<Prepared> {
+    let browse = |p: launcher::Page| plan(p.label.clone(), vec![], "Ouvrir", Op::Browse(p));
+    match r {
+        Request::Search { what, youtube } => Some(Prepared::one("", browse(launcher::lookup(what, *youtube)))),
+        Request::Open { name, web } => {
+            let mine = launcher::config(&app.state::<Db>()).sites;
+            // Un site ajouté par l'utilisateur passe avant tout le reste.
+            let own = mine.iter().any(|s| norm(&s.name) == norm(name));
+            if *web || own {
+                return Some(Prepared::one("", browse(launcher::page(name, &mine))));
+            }
+            let mut found = launcher::find(app, name);
+            if found.is_empty() {
+                // « Discord et Spotify » : deux applications.
+                let parts: Vec<_> = name.split(" et ").collect();
+                if parts.len() > 1 {
+                    let all: Vec<_> = parts.iter().map(|p| launcher::find(app, p)).collect();
+                    if all.iter().all(|a| a.len() == 1) {
+                        return Some(Prepared { plans: all.into_iter().flatten().map(|e| plan(e.name.clone(), vec![], "Ouvrir", Op::Open(e))).collect(), ..Default::default() });
+                    }
+                }
+            }
+            Some(match found.len() {
+                1 => Prepared::one("", plan(found[0].name.clone(), vec![], "Ouvrir", Op::Open(found.remove(0)))),
+                0 if launcher::is_known_site(name, &mine) => Prepared::one("", browse(launcher::page(name, &mine))),
+                0 => {
+                    let mut p = plan(format!("Chercher « {} » sur internet", shorten(name, 40)), vec![], "Chercher", Op::Browse(launcher::lookup(name, false)));
+                    p.now = false;
+                    Prepared::one(format!("Je ne trouve pas « {name} » sur ce PC."), p)
+                }
+                _ => Prepared {
+                    plans: found.into_iter().map(|e| plan(e.name.clone(), vec![], "Ouvrir", Op::Open(e))).collect(),
+                    exclusive: true,
+                    say: "Plusieurs applications correspondent : laquelle faut-il ouvrir ?".into(),
+                },
+            })
+        }
+        _ => None,
+    }
 }
 
 fn delete_tx(x: &Transaction, cur: &str) -> Plan {
@@ -528,6 +573,14 @@ pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
             crate::show_main(app);
             let _ = app.emit("jarvis://page", p);
             ("Voilà.".into(), None)
+        }
+        Op::Open(e) => {
+            launcher::open(e)?;
+            (format!("J'ouvre {}.", e.name), None)
+        }
+        Op::Browse(p) => {
+            let browser = launcher::browse(app, &p.url)?.map(|b| format!(" dans {b}")).unwrap_or_default();
+            (if p.search { format!("Voici les résultats pour « {} »{browser}.", p.label) } else { format!("J'ouvre {}{browser}.", p.label) }, None)
         }
         _ => return Err(AppError::msg("Action inconnue")),
     })
