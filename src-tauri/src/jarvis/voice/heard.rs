@@ -11,6 +11,7 @@ static FIXES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         (r"(?i)\bla tu de\b|\bl['’]acte? (?:u )?de mes\b", "l'actu de mes"),
         (r"(?i)\b(shop(?:py|pi|ee|i)? ?(?:il )?fait|shopi ?faille?|chopi ?fa[iy]e?|shop ?if(?:y|aï)|shoppify)\b", "Shopify"),
         (r"(?i)\bmon p[ée]? s['’]échauffe\b", "mon PC chauffe"),
+        (r"(?i)\bcombien (?:est-ce que )?j(?:['’ ]?ai|['’ ]?étais|['’ ]?avais|e) (?:d[ée]s? ?)?(?:pens[ée]e?s?|dispens[ée]s?)\b", "combien j'ai dépensé"),
         (r"(?i)\bpc\b|\bp[ée] ?c[ée]\b", "PC"),
         (r"(?i)\bnerves?\b|\bneufs? de (?:perso|personnage)", "nerfs"),
         (r"(?i)\bbeufs?\b|\bbuffes?\b", "buffs"),
@@ -138,6 +139,9 @@ mod tests {
             ("Combien de commandes Shop il fait aujourd'hui?", "Combien de commandes Shopify aujourd'hui?"),
             ("Combien de commandes Shopee fait aujourd'hui?", "Combien de commandes Shopify aujourd'hui?"),
             ("Mon p s'échauffe.", "Mon PC chauffe."),
+            ("Jarvis. Je te demande combien j'étais pensé dans toutes les catégories.", "Jarvis. Je te demande combien j'ai dépensé dans toutes les catégories."),
+            ("combien j'ai des pensées ce mois-ci ?", "Combien j'ai dépensé ce mois-ci ?"),
+            ("combien j'ai dépensé hier ?", "Combien j'ai dépensé hier ?"),
             ("mon pc chauffe?", "Mon PC chauffe?"),
             ("les derniers nerfs de Luna Snow sur Marvel Revals?", "Les derniers nerfs de Luna Snow sur Marvel Rivals?"),
             // Rien à corriger.

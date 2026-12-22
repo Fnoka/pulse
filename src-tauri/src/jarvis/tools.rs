@@ -227,13 +227,16 @@ fn finances(db: &Db, p: &Period, topic: Option<String>, category: Option<String>
             Some(s) => format!("« {s} »"),
             None => format!("« {name} »"),
         };
+        let (all, _) = total(db, "expense", p.from, p.to, None, None)?;
         b.headline = if n == 0 {
-            format!("Aucune dépense {what} {} dans les données de Pulse.", p.label)
+            // Un filtre vide ne veut pas dire « rien dépensé » : on donne le total avec.
+            format!("Aucune dépense {what} {} dans les données de Pulse ; toutes catégories confondues, vous avez dépensé {}.", p.label, money(all, cur))
         } else {
             format!("Vous avez dépensé {} pour {what} {}, en {}.", money(sum, cur), p.label, plural(n, "opération", "opérations"))
         };
         b.line("Dépensé", money(sum, cur));
         b.line("Opérations", n.to_string());
+        b.line("Toutes catégories confondues", money(all, cur));
         if let Some((from, to, label)) = &p.prev {
             let (before, _) = total(db, "expense", *from, *to, id, search.as_deref())?;
             b.line(capital(label), money(before, cur));

@@ -200,6 +200,7 @@ Ton ton est calme et posé, avec une pointe d'humour discrète, jamais au détri
 Nous sommes le {} {} {} {}, il est {:02}:{:02}.\n\n\
 Règles :\n\
 - Pour toute question sur les ventes, l'argent, le PC, les applications, les parties, l'agenda ou un jeu, appelle d'abord la fonction adaptée. Ne réponds jamais de mémoire.\n\
+- Les données déjà reçues avec la question suffisent en général : réponds avec elles. N'ajoute jamais un filtre (catégorie, marchand) que la question ne demande pas.\n\
 - N'écris que des nombres présents dans les données reçues, recopiés tels quels et en chiffres. Ne fais aucun calcul, aucune estimation.\n\
 - Si l'information n'est pas dans les données, dis simplement que tu ne l'as pas.\n\
 - Tu peux seulement lire. Si on te demande de créer, modifier, supprimer ou lancer quelque chose, dis que tu ne sais pas encore le faire.\n\
@@ -273,6 +274,9 @@ where
     let (mut calls, mut blocks) = (vec![], vec![]);
     let mut pending: Vec<Call> = if now { known.to_vec() } else { vec![] };
     let mut corrected = false;
+    let mut nudged = false;
+    // Réponse juste, mais qui tutoie : gardée au cas où la réécriture échouerait.
+    let mut polite: Option<String> = None;
     for round in 0..7 {
         if !pending.is_empty() {
             // Consultation décidée par Pulse : présentée à l'IA comme si elle l'avait demandée.
@@ -286,11 +290,27 @@ where
                     pending = known.to_vec();
                     continue;
                 }
+                // Chiffres repris de la conversation sans consultation : ils peuvent répondre à une autre question.
+                if calls.is_empty() && check::has_number(&text) {
+                    if nudged {
+                        break;
+                    }
+                    nudged = true;
+                    messages.push(json!({ "role": "assistant", "content": text }));
+                    messages.push(json!({ "role": "user", "content": "Vérification automatique : tu donnes des chiffres sans avoir consulté les données. Appelle d'abord la fonction adaptée à ma dernière question." }));
+                    continue;
+                }
                 let bad = if text.is_empty() { vec!["réponse vide".into()] } else { allowed.unknown(&text) };
                 if bad.is_empty() {
-                    return Ok(Thought { text, calls, blocks });
+                    if polite.is_some() || !too_familiar(&text) {
+                        return Ok(Thought { text, calls, blocks });
+                    }
+                    messages.push(json!({ "role": "assistant", "content": text }));
+                    messages.push(json!({ "role": "user", "content": "Réécris exactement la même réponse en me vouvoyant, sans rien ajouter ni commenter." }));
+                    polite = Some(text);
+                    continue;
                 }
-                if corrected {
+                if corrected || polite.is_some() {
                     break;
                 }
                 corrected = true;
@@ -311,6 +331,7 @@ where
             pending = reply.calls.into_iter().take(3).collect();
         }
         for call in std::mem::take(&mut pending) {
+            let call = intent::sanitize(call, question, known);
             let content = if calls.contains(&call) {
                 "Déjà consulté : réponds avec les données reçues.".to_string()
             } else {
@@ -328,7 +349,15 @@ where
             messages.push(json!({ "role": "tool", "tool_name": call.name, "content": content }));
         }
     }
-    Err(Failure::Unverified { calls, blocks })
+    match polite {
+        Some(text) => Ok(Thought { text, calls, blocks }),
+        None => Err(Failure::Unverified { calls, blocks }),
+    }
+}
+
+/// Jarvis vouvoie : une petite IA l'oublie quand on la tutoie.
+fn too_familiar(text: &str) -> bool {
+    text.to_lowercase().replace('’', "'").split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "tu" | "te" | "tes" | "toi" | "ta"))
 }
 
 /// Réponse écrite par Pulse à partir des mêmes données.
@@ -381,7 +410,7 @@ async fn answer(app: &AppHandle, question: &str) -> AppResult<(Answer, Vec<Call>
         Ok(model) => {
             *st.warmed.lock() = Some(model.name.clone());
             let name = settings::get_raw(&app.state::<Db>(), "ui")?.and_then(|v| v["userName"].as_str().map(String::from)).unwrap_or_default();
-            let result = think(&st.ollama, &model, system_prompt(&name, Local::now()), &turns, question, &known, intent::is_brief(question), backup, |c| consult(app, c)).await;
+            let result = think(&st.ollama, &model, system_prompt(&name, Local::now()), &turns, question, &known, !known.is_empty(), backup, |c| consult(app, c)).await;
             match result {
                 Ok(t) => return Ok((Answer { text: t.text, by: "ai", suggest: unanswered(&t.blocks), blocks: t.blocks, ..Default::default() }, t.calls)),
                 Err(Failure::Unverified { calls, blocks }) if !blocks.is_empty() => {
@@ -783,7 +812,8 @@ mod tests {
         let (r, _) = ask(vec![asks("finances", json!({})), says("180 €"), says("Disons 190 €")], &[], false).await;
         assert!(matches!(r, Err(Failure::Unverified { blocks, .. }) if blocks.len() == 1));
         // Aucune consultation et un nombre sorti de nulle part.
-        let (r, _) = ask(vec![says("Il y en a 12."), says("Il y en a 12.")], &[], false).await;
+        let (r, seen) = ask(vec![says("Il y en a 12."), says("Il y en a 12.")], &[], false).await;
+        assert!(seen[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("sans avoir consulté"));
         assert!(matches!(r, Err(Failure::Unverified { blocks, .. }) if blocks.is_empty()));
     }
 
@@ -796,6 +826,31 @@ mod tests {
         // Résumé : consulté avant même d'interroger l'IA.
         let (r, seen) = ask(vec![says("74,50 €.")], &[call()], true).await;
         assert!(r.is_ok() && seen.len() == 1);
+    }
+
+    #[tokio::test]
+    async fn does_not_recycle_an_old_figure() {
+        // Le cas réel : « 0,00 € » repris de la réponse précédente, sans rien consulter.
+        let (ai, _) = fake(vec![says("Tu as dépensé 0,00 € dans toutes les catégories."), asks("finances", json!({"categorie": "autres"})), says("Vous avez dépensé 74,50 €.")]).await;
+        let old = [("Avant".to_string(), "Vous avez dépensé 0,00 €.".to_string(), "Autres : 0,00 €".to_string())];
+        let seen = std::cell::RefCell::new(vec![]);
+        let exec = |c: Call| {
+            seen.borrow_mut().push(c.clone());
+            data(c)
+        };
+        let t = think(&ai, &model(), "Règles\nx".into(), &old, "Et dans toutes les catégories ?", &[], false, false, exec).await.ok().unwrap();
+        assert_eq!(t.text, "Vous avez dépensé 74,50 €.");
+        assert_eq!(seen.into_inner(), [Call::new("finances", json!({}))], "filtre « autres » retiré");
+    }
+
+    #[tokio::test]
+    async fn stays_formal() {
+        let (r, _) = ask(vec![says("Tu as dépensé 74,50 €."), says("Vous avez dépensé 74,50 €.")], &[call()], true).await;
+        assert_eq!(r.ok().unwrap().text, "Vous avez dépensé 74,50 €.");
+        // La réécriture abîme les chiffres : la première version, juste, est gardée.
+        let (r, _) = ask(vec![says("Tu as dépensé 74,50 €."), says("Vous avez dépensé 80 €.")], &[call()], true).await;
+        assert_eq!(r.ok().unwrap().text, "Tu as dépensé 74,50 €.");
+        assert!(!too_familiar("Votre total est de 74,50 €, d'un ton léger."));
     }
 
     #[tokio::test]

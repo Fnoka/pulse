@@ -159,7 +159,7 @@ fn money_topic(p: &str) -> Option<&'static str> {
     const TOPICS: &[(&str, &[&str])] = &[
         ("epargne", &["epargne", "epargner", "economies", "livret", "mis de cote", "mettre de cote"]),
         ("budgets", &["budget", "budgets"]),
-        ("depenses", &["depense", "depenses", "depenser", "coute", "paye", "payes"]),
+        ("depenses", &["depense", "depenses", "depenser", "toutes les categories", "coute", "paye", "payes"]),
         ("revenus", &["revenu", "revenus", "salaire", "gagne", "touche", "recu combien"]),
         ("solde", &["solde", "compte", "bancaire", "banque", "argent"]),
     ];
@@ -233,7 +233,7 @@ pub fn is_brief(question: &str) -> bool {
 fn specific(p: &str) -> Vec<&'static str> {
     const DOMAINS: &[(&str, &[&str])] = &[
         ("ventes", &["vente", "ventes", "vendu", "vendus", "shopify", "commande", "commandes", "chiffre d affaires", "boutique", "panier", "paniers", "visiteurs", "produit", "produits", "clients"]),
-        ("finances", &["depense", "depenses", "depenser", "argent", "solde", "budget", "budgets", "epargne", "epargner", "economies", "livret", "mis de cote", "mettre de cote", "revenu", "revenus", "salaire", "gagne", "touche", "recu combien", "finance", "finances", "coute", "paye", "payes", "banque", "bancaire", "compte", "euros"]),
+        ("finances", &["depense", "depenses", "depenser", "toutes les categories", "argent", "solde", "budget", "budgets", "epargne", "epargner", "economies", "livret", "mis de cote", "mettre de cote", "revenu", "revenus", "salaire", "gagne", "touche", "recu combien", "finance", "finances", "coute", "paye", "payes", "banque", "bancaire", "compte", "euros"]),
         ("etat_pc", &["pc", "ordinateur", "processeur", "cpu", "gpu", "carte graphique", "temperature", "temperatures", "chauffe", "memoire", "ram", "disque", "disques", "stockage", "espace", "place"]),
         ("applications", &["application", "applications", "appli", "applis", "programme", "programmes", "gourmand", "gourmande", "gourmandes", "ralentit", "rame"]),
         ("parties", &["partie", "parties", "joue", "jouer", "jeu", "jeux", "session", "sessions", "temps de jeu"]),
@@ -245,6 +245,83 @@ fn specific(p: &str) -> Vec<&'static str> {
 /// Consultations à faire pour cette question. Vide si elle n'est pas comprise.
 /// `last` : consultations de la question précédente, pour « et le mois dernier ? ».
 pub fn guess(question: &str, game: Option<&str>, last: &[Call], today: NaiveDate) -> Vec<Call> {
+    // Deux demandes en une (« mon planning de la semaine et mes dépenses du mois ») : chacune
+    // garde sa propre période. Les questions d'équilibrage (« buffs et nerfs ») restent entières.
+    let whole = format!(" {} ", tokens(question).join(" "));
+    if !has(&whole, PATCH) {
+        let mut calls: Vec<Call> = vec![];
+        let parts: Vec<&str> = AND.split(question).filter(|p| !p.trim().is_empty()).collect();
+        let all = parts.len() > 1
+            && parts.iter().all(|p| {
+                let found = guess_one(p, game, &[], today);
+                calls.extend(found.iter().cloned());
+                !found.is_empty()
+            });
+        if all {
+            // « restaurants et transport le mois dernier » : la période vaut pour les deux.
+            for i in 0..calls.len() {
+                if calls[i].args.get("periode").is_none() {
+                    let shared = calls.iter().find(|c| c.name == calls[i].name && c.args.get("periode").is_some()).map(|c| c.args["periode"].clone());
+                    if let Some(p) = shared {
+                        calls[i].args["periode"] = p;
+                    }
+                }
+            }
+            calls.dedup();
+            calls.truncate(3);
+            return calls;
+        }
+    }
+    guess_one(question, game, last, today)
+}
+
+static AND: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\s+et\s+(?:aussi\s+)?").expect("motif valide"));
+
+/// Demande tous postes confondus : aucune catégorie ne doit s'appliquer.
+fn everything(p: &str) -> bool {
+    has(p, &["toutes les categories", "toute categorie", "toutes categories", "au total", "en tout", "tout confondu", "total des depenses"])
+}
+
+/// Corrige les paramètres choisis par l'IA locale : elle ajoute parfois un filtre que personne n'a
+/// demandé (« Autres »), et la réponse devient fausse tout en citant de vrais chiffres.
+/// `known` : ce que Pulse a compris de la même question.
+pub fn sanitize(mut call: Call, question: &str, known: &[Call]) -> Call {
+    let p = format!(" {} ", tokens(question).join(" "));
+    if call.name != "finances" || !call.args.is_object() {
+        return call;
+    }
+    let others = call.args["categorie"].as_str().map(|c| norm(c).starts_with("autre")).unwrap_or(false);
+    let same: Vec<&Call> = known.iter().filter(|c| c.name == call.name).collect();
+    // Pulse a compris une question d'argent sans filtre : l'IA n'a pas à en inventer un.
+    let unfiltered = !same.is_empty() && same.iter().all(|c| c.args.get("categorie").is_none() && c.args.get("recherche").is_none());
+    if let Some(args) = call.args.as_object_mut() {
+        if everything(&p) || (others && !has(&p, &["autre", "autres"])) || (unfiltered && !names_something(&p)) {
+            args.remove("categorie");
+            args.remove("recherche");
+        }
+        if let [only] = same[..] {
+            if let Some(w) = only.args.get("periode") {
+                args.insert("periode".into(), w.clone());
+            }
+        }
+    }
+    call
+}
+
+/// La question désigne-t-elle quelque chose de précis (« mes sushis », « Netflix ») au-delà des
+/// mots courants d'une question d'argent ?
+fn names_something(p: &str) -> bool {
+    const COMMON: &[&str] = &[
+        "jarvis", "ok", "est-ce", "est", "que", "qu", "tu", "vous", "peux", "pouvez", "me", "moi", "donner", "donne", "dire", "dis", "montre", "je", "j", "ai", "te", "demande", "combien",
+        "quel", "quelle", "quels", "quelles", "sont", "ete", "etait", "le", "la", "les", "l", "de", "du", "des", "d", "un", "une", "et", "ou", "en", "a", "au", "aux", "sur", "pour", "dans",
+        "mon", "ma", "mes", "ce", "cette", "ces", "ci", "ce-ci", "mois", "mois-ci", "semaine", "annee", "jour", "jours", "aujourd", "hui", "hier", "dernier", "derniere", "derniers",
+        "dernieres", "passe", "passee", "precedent", "depuis", "debut", "total", "tout", "toute", "toutes", "tous", "categorie", "categories", "depense", "depenses", "depenser", "argent",
+        "euros", "coute", "paye", "payes", "alors", "deja", "bien", "stp", "svp", "s", "il", "plait", "fait", "faites", "c", "ca", "cela", "planning", "agenda",
+    ];
+    p.split_whitespace().any(|w| !COMMON.contains(&w) && !MONTHS.contains(&w) && w.parse::<u32>().is_err())
+}
+
+fn guess_one(question: &str, game: Option<&str>, last: &[Call], today: NaiveDate) -> Vec<Call> {
     let p = format!(" {} ", tokens(question).join(" "));
     if has(&p, PATCH) || (has(&p, &["mise a jour", "mises a jour"]) && (game.is_some() || has(&p, &["jeu"]))) {
         let mut args = json!({});
@@ -257,7 +334,7 @@ pub fn guess(question: &str, game: Option<&str>, last: &[Call], today: NaiveDate
         return vec![Call::new("resume", json!({}))];
     }
     let when = period_key(&p, today);
-    let cat = category(question);
+    let cat = category(question).filter(|_| !everything(&p));
     let shop = merchant(question);
     let mut domains = specific(&p);
     if (cat.is_some() || shop.is_some()) && !domains.contains(&"finances") && !domains.contains(&"ventes") && !domains.contains(&"agenda") {
@@ -345,6 +422,16 @@ mod tests {
         assert_eq!(g("Quelle est la capitale du Pérou ?"), vec![]);
         // « bilan » d'un domaine précis : pas le résumé général.
         assert_eq!(g("bilan de mes ventes"), one("ventes", json!({})));
+        // Deux demandes en une : chacune sa période.
+        assert_eq!(
+            g("Est-ce que tu peux me donner le planning de la semaine et combien j'ai dépensé ce mois-ci?"),
+            vec![Call::new("agenda", json!({"periode": "cette_semaine"})), Call::new("finances", json!({"periode": "ce_mois", "sujet": "depenses"}))]
+        );
+        assert_eq!(
+            g("Combien en restaurants et en transport le mois dernier ?"),
+            vec![Call::new("finances", json!({"periode": "mois_dernier", "categorie": "restaurants"})), Call::new("finances", json!({"periode": "mois_dernier", "categorie": "transport"}))]
+        );
+        assert_eq!(g("Jarvis. Je te demande combien j'ai dépensé dans toutes les catégories."), one("finances", json!({"sujet": "depenses"})));
         // La question d'origine, posée pendant une partie.
         assert_eq!(g("Et sur mon solde d'épargne, combien j'ai?"), one("finances", json!({"sujet": "epargne"})));
         assert_eq!(g("Combien j'ai sur mon compte ?"), one("finances", json!({"sujet": "solde"})));
@@ -352,6 +439,22 @@ mod tests {
         assert_eq!(g("Combien j'ai mis de côté cette année ?"), one("finances", json!({"periode": "cette_annee", "sujet": "epargne"})));
         assert_eq!(g("Où en sont mes budgets ?"), one("finances", json!({"sujet": "budgets"})));
         assert_eq!(g("Il me reste combien de place sur mes disques ?"), one("etat_pc", json!({})));
+    }
+
+    #[test]
+    fn drops_filters_nobody_asked_for() {
+        let clean = |q: &str, args: Value| {
+            let c = sanitize(Call::new("finances", args), q, &g(q)).args;
+            c
+        };
+        // Le cas réel : « Autres » ajouté par l'IA locale.
+        let q = "Est-ce que tu peux me donner le planning de la semaine et combien j'ai dépensé ce mois-ci?";
+        assert_eq!(clean(q, json!({"categorie": "autres", "periode": "ce_mois"})), json!({"periode": "ce_mois"}));
+        assert_eq!(clean("combien j'ai dépensé ce mois-ci ?", json!({"categorie": "restaurants", "periode": "hier"})), json!({"periode": "ce_mois"}));
+        assert_eq!(clean("mes dépenses dans toutes les catégories", json!({"categorie": "loisirs"})), json!({}));
+        // Un filtre justifié par la question est gardé.
+        assert_eq!(clean("combien j'ai dépensé en sushis ?", json!({"categorie": "restaurants"})), json!({"categorie": "restaurants"}));
+        assert_eq!(clean("mes dépenses dans la catégorie autres", json!({"categorie": "autres"})), json!({"categorie": "autres"}));
     }
 
     #[test]
