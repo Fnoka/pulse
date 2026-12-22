@@ -133,7 +133,7 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "settings_set": mem[a.key] = a.value; return null as T;
     case "system_snapshot": return snapshot() as T;
     case "voice_status": return {
-      config: (mem.voice ??= { enabled: true, wake: false, wakeInGame: true, mic: "", reply: true, voice: 6, speed: 1, volume: 0.9, duck: true, online: false, onlineVoice: "", welcome: true }),
+      config: (mem.voice ??= { enabled: true, wake: false, wakeInGame: true, mic: "", reply: true, voice: 6, speed: 1, volume: 0.9, duck: true, online: false, onlineVoice: "" }),
       installed: !new URLSearchParams(location.search).has("sansvoix"), installing: false, bytes: 617026209, mics: [{ id: "a", name: "Micro (USB)" }], onlineKey: !!mem.voiceKey, wakeOn: !!(mem.voice as any).wake, wakeError: null,
     } as T;
     case "voice_configure": mem.voice = a.value; return null as T;
@@ -196,42 +196,6 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     }
     case "launcher_status": return { config: (mem.web ??= { browser: "", sites: [{ name: "Ma boutique", url: "https://admin.shopify.com/store/exemple" }] }), browsers: [{ id: "chrome", name: "Google Chrome" }, { id: "firefox", name: "Mozilla Firefox" }], apps: 87, games: 6 } as T;
     case "launcher_configure": mem.web = a.value; return null as T;
-    case "optimize_storage": {
-      await new Promise((r) => setTimeout(r, 500));
-      const G = 1024 ** 3;
-      return {
-        disks: [{ mount: "C:\\", total: 931 * G, available: 71 * G }, { mount: "D:\\", total: 1863 * G, available: 940 * G }],
-        items: [
-          { id: "temp", label: "Fichiers temporaires", detail: "Restes d'installations et de programmes, inutilisés depuis plus de 24 h.", bytes: 3.4 * G, files: 1840, selected: true, busy: null },
-          { id: "chrome", label: "Cache de Google Chrome", detail: "", bytes: 1.1 * G, files: 9000, selected: false, busy: "Google Chrome" },
-          { id: "discord", label: "Cache de Discord", detail: "Images et vidéos déjà vues. Vos messages et votre connexion restent en place.", bytes: 0.6 * G, files: 800, selected: true, busy: null },
-          { id: "shaders", label: "Cache graphique des jeux", detail: "Se recrée tout seul, mais vos jeux peuvent saccader à leur prochain lancement. Utile surtout si un jeu a des bugs d'affichage.", bytes: 2.2 * G, files: 300, selected: false, busy: null },
-          { id: "bin", label: "Corbeille", detail: "Suppression définitive : vérifiez que vous n'avez plus besoin de son contenu.", bytes: 5.1 * G, files: 42, selected: false, busy: null },
-        ],
-        big: [{ path: "a", name: "Enregistrement partie 2026-11-02.mp4", folder: "Videos", bytes: 14.2 * G }, { path: "b", name: "installation-jeu.exe", folder: "Downloads", bytes: 6.3 * G }],
-      } as T;
-    }
-    case "optimize_windows": return {
-      findings: [
-        { id: "win:power", state: "ok", title: "Mode d'alimentation adapté", detail: "Le processeur peut utiliser toute sa puissance quand c'est utile.", value: "Équilibré", fix: null, link: null },
-        { id: "win:record", state: "advice", title: "Vos parties sont filmées en continu", detail: "Windows enregistre en permanence pour pouvoir garder « ce qui vient de se passer ». Cela occupe la carte graphique et le disque.", value: null, fix: { id: "recording", label: "Arrêter", confirm: null }, link: null },
-        { id: "win:uptime", state: "advice", title: "Pas de vrai redémarrage depuis longtemps", detail: "Choisissez « Redémarrer » dans le menu Démarrer : « Arrêter » ne remet pas tout à zéro.", value: "12 jours", fix: null, link: null },
-      ],
-      startup: [{ id: "1", title: "Discord", on: true, editable: true }, { id: "2", title: "Steam", on: true, editable: true }, { id: "3", title: "Pilote audio Realtek", on: true, editable: false }, { id: "4", title: "Spotify", on: false, editable: true }],
-      undo: [{ id: "game-mode", label: "Mode Jeu" }],
-    } as T;
-    case "optimize_network": await new Promise((r) => setTimeout(r, 1500)); return [
-      { id: "net:ping", state: "ok", title: "Connexion rapide et stable", detail: "Variation : moins de 1 ms. Pertes : 0 %.", value: "9 ms de ping", fix: null, link: null },
-      { id: "net:link", state: "advice", title: "Câble limité à 100 Mb/s", detail: "Presque toujours un câble ancien ou abîmé (il faut au moins « Cat 5e »), ou un port de box limité.", value: "100 Mb/s", fix: null, link: null },
-      { id: "net:dns", state: "advice", title: "Un DNS plus rapide existe : Cloudflare", detail: "Le DNS traduit le nom d'un site en adresse : plus rapide, les pages commencent à s'afficher plus tôt. Cela ne change ni le débit, ni le ping en jeu. Actuel (celui de la box) : 38 ms. Cloudflare : 9 ms.", value: null, fix: { id: "dns:cloudflare", label: "Utiliser", confirm: "Vos demandes de noms de sites passeront par Cloudflare au lieu de celui de la box. Windows demandera une autorisation." }, link: null },
-    ] as T;
-    case "optimize_parts": await new Promise((r) => setTimeout(r, 900)); return [
-      { id: "p1", state: "advice", title: "Écran à 60 Hz au lieu de 144 Hz", detail: "Votre écran peut afficher plus d'images par seconde : tout paraîtra plus fluide, jeux compris.", value: "60 Hz", fix: null, link: ["Régler", "ms-settings:display-advanced"] },
-      { id: "p2", state: "info", title: "Vitesse de la mémoire vive", detail: "Comparez avec la vitesse écrite sur la boîte : si elle est plus haute, activez « XMP » ou « EXPO » dans le BIOS.", value: "32 Go à 6000 MT/s", fix: null, link: null },
-      { id: "p3", state: "ok", title: "Samsung SSD 980 PRO en bonne santé", detail: "D'après ce que le disque indique à Windows.", value: null, fix: null, link: null },
-    ] as T;
-    case "optimize_clean": await new Promise((r) => setTimeout(r, 900)); return { freed: 4.0 * 1024 ** 3, kept: 3, skipped: [] } as T;
-    case "optimize_fix": return "C'est fait." as T;
     case "apps_top": {
       const top = (f: (x: AppUsage) => number) => [...apps].filter((x) => f(x) > 0).sort((x, y) => f(y) - f(x)).slice(0, 5);
       return { cpu: top((x) => x.cpu), memory: top((x) => x.memory), gpu: top((x) => x.gpu ?? 0) } as T;

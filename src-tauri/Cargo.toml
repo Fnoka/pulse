@@ -1,6 +1,6 @@
 [package]
 name = "pulse"
-version = "1.0.0"
+version = "1.0.1"
 description = "Pulse — centre de contrôle personnel"
 authors = ["Pulse"]
 edition = "2021"
@@ -68,10 +68,6 @@ windows = { version = "0.58", features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_Storage_FileSystem",
   "Win32_Graphics_Dwm",
-  "Win32_NetworkManagement_IpHelper",
-  "Win32_System_Power",
-  "Win32_System_Registry",
-  "Win32_UI_Shell",
 ] }
 winreg = "0.55"
 

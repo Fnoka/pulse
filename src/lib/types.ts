@@ -1,6 +1,6 @@
 /** Sous-catégories des Paramètres, affichées dans la barre latérale. */
 export type SettingsTab = "look" | "home" | "jarvis" | "voice" | "links" | "system" | "updates" | "data" | "about";
-export type PageId = "home" | "business" | "finances" | "agenda" | "pc" | "optimize" | "media" | "settings";
+export type PageId = "home" | "business" | "finances" | "agenda" | "pc" | "media" | "settings";
 
 export interface CpuInfo {
   name: string;
@@ -150,8 +150,6 @@ export interface VoiceConfig {
   duck: boolean;
   online: boolean;
   onlineVoice: string;
-  /** saluer au lancement */
-  welcome: boolean;
 }
 export interface VoiceStatus {
   config: VoiceConfig;
@@ -325,25 +323,6 @@ export interface GoogleConfig {
   error: string | null;
 }
 
-export interface Finding {
-  id: string;
-  state: "ok" | "info" | "advice" | "alert";
-  title: string;
-  detail: string;
-  value: string | null;
-  fix: { id: string; label: string; confirm: string | null } | null;
-  link: [string, string] | null;
-}
-export interface OptimizeStorage {
-  items: { id: string; label: string; detail: string; bytes: number; files: number; selected: boolean; busy: string | null }[];
-  big: { path: string; name: string; folder: string; bytes: number }[];
-  disks: { mount: string; total: number; available: number }[];
-}
-export interface OptimizeWindows {
-  findings: Finding[];
-  startup: { id: string; title: string; on: boolean; editable: boolean }[];
-  undo: { id: string; label: string }[];
-}
 export interface LauncherConfig {
   browser: string;
   sites: { name: string; url: string }[];

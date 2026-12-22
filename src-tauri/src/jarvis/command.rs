@@ -680,9 +680,6 @@ fn launch(q: &str, p: &str) -> Option<Request> {
 }
 
 fn page(p: &str) -> Option<&'static str> {
-    if like(p, &["optimis", "nettoi", "nettoy", "acceler"]) && is(p, &["pc", "ordi", "ordinateur", "windows", "connexion", "internet", "disque", "disques", "stockage", "systeme", "composants"]) {
-        return Some("optimize");
-    }
     if !(like(p, &["ouvr", "retourn"]) || is(p, &["va", "aller"]) || (like(p, &["affich", "montr"]) && is(p, &["page"]))) || is(p, &["site", "internet", "google", "application", "windows"]) {
         return None;
     }
@@ -693,7 +690,6 @@ fn page(p: &str) -> Option<&'static str> {
         ("agenda", &["agenda", "planning", "calendrier"]),
         ("pc", &["pc"]),
         ("media", &["media", "musique"]),
-        ("optimize", &["optimisation", "nettoyage"]),
         ("settings", &["parametres", "reglages"]),
     ];
     PAGES.iter().find(|(_, k)| is(p, k)).map(|(id, _)| *id)
@@ -781,7 +777,6 @@ const INTENTS: &[(&str, &str)] = &[
     ("reponse_vocale_activer", "active la réponse vocale"),
     ("reponse_vocale_couper", "désactive la réponse vocale"),
     ("annuler_derniere_action", "annule"),
-    ("optimiser_le_pc", "optimise mon pc"),
 ];
 
 /// Consigne donnée à l'IA locale quand Pulse n'a pas compris la phrase.
@@ -1017,7 +1012,7 @@ mod tests {
         }
         assert_eq!(p("cherche des recettes de crêpes sur internet"), Some(Request::Search { what: "recettes de crêpes".into(), youtube: false }));
         assert_eq!(p("cherche lofi hip hop sur YouTube"), Some(Request::Search { what: "lofi hip hop".into(), youtube: true }));
-        assert_eq!(p("nettoie mon PC"), Some(Request::Page("optimize")));
+        assert_eq!(p("nettoie mon PC"), None);
         assert_eq!(p("ouvre l'agenda"), Some(Request::Page("agenda")));
         assert_eq!(p("ouvre les paramètres"), Some(Request::Page("settings")));
     }

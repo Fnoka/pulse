@@ -41,7 +41,7 @@ export const DEFAULT_WIDGETS: UiSettings["widgets"] = [
   { id: "pc", visible: true },
   { id: "media", visible: true },
 ];
-export const DEFAULT_NAV: PageId[] = ["home", "business", "finances", "agenda", "pc", "optimize", "media"];
+export const DEFAULT_NAV: PageId[] = ["home", "business", "finances", "agenda", "pc", "media"];
 
 export const DEFAULT_UI: UiSettings = {
   theme: "dark",

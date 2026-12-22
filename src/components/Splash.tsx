@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import { invoke, isTauri } from "../lib/ipc";
+import { isTauri } from "../lib/ipc";
 
 /**
  * Animation de lancement : un trait de lumière traverse l'écran comme un électrocardiogramme,
@@ -45,8 +45,6 @@ export function useIntro(ready: boolean) {
       .catch(() => {}) // au moindre doute, on affiche l'application
       .then(() => {
         if (abort.signal.aborted) return;
-        // Message de bienvenue, s'il est activé et si la voix est installée.
-        invoke("voice_welcome").catch(() => {});
         setPhase(NO_INTRO || document.documentElement.dataset.motion === "off" ? "done" : "play");
       });
     return () => abort.abort();

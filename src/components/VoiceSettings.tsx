@@ -25,7 +25,6 @@ const VOICES: { id: number; label: string }[] = [
 /** Réglages de la voix : micro, réponse vocale, musique, voix en ligne. */
 export function VoiceSettings() {
   const { fail, toast } = useApp();
-  const userName = useApp((a) => a.ui.userName).trim();
   const [s, setS] = useState<VoiceStatus | null>(null);
   const [install, setInstall] = useState<{ progress: number; unpacking?: boolean } | null>(null);
   const [speaking, setSpeaking] = useState(false);
@@ -202,12 +201,6 @@ export function VoiceSettings() {
         <CardTitle icon={<Volume2 size={15} />}>Réponse vocale</CardTitle>
         <Row label="Répondre à voix haute" hint="Seulement aux questions posées à la voix. Le texte s'affiche toujours. Échap coupe la voix ; pendant une partie, utilisez le raccourci de Jarvis. Pendant qu'il parle, il n'écoute pas « OK Jarvis »">
           <Switch on={c.reply} onChange={(reply) => change({ reply })} label="Répondre à voix haute" />
-        </Row>
-        <Row label="Message de bienvenue" hint={`Au lancement de Pulse : « Bonjour${userName ? ` ${userName}` : ""}, bienvenue. »${userName ? "" : " Ajoutez votre prénom dans Apparence pour qu'il le dise"}`}>
-          <div className="row">
-            <button className="btn sm ghost" onClick={() => invoke("voice_welcome", { test: true }).catch(fail)} disabled={!s.installed && !c.online}><Volume2 size={13} /> Écouter</button>
-            <Switch on={c.welcome} onChange={(welcome) => change({ welcome })} label="Message de bienvenue" />
-          </div>
         </Row>
         <Row label="Voix">
           <select className="input" style={{ ...field, width: 240 }} value={c.voice} onChange={(e) => change({ voice: Number(e.target.value) })} aria-label="Voix">

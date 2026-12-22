@@ -10,7 +10,6 @@ mod google;
 mod jarvis;
 mod launcher;
 mod media;
-mod optimize;
 mod secrets;
 mod settings;
 mod shopify;
@@ -154,7 +153,6 @@ pub fn run() {
             app.manage(media::MediaHandle::new());
             app.manage(jarvis::JarvisState::new());
             app.manage(launcher::LauncherState::default());
-            app.manage(optimize::OptimizeState::default());
             app.manage(jarvis::voice::VoiceState::new());
             app.manage(shopify::ShopifyState::new());
             app.manage(updater::UpdaterState::new(app.package_info().version.to_string()));
@@ -243,16 +241,6 @@ pub fn run() {
             apps::app_close,
             jarvis::jarvis_ask,
             jarvis::jarvis_cancel,
-            optimize::optimize_storage,
-            optimize::optimize_clean,
-            optimize::optimize_reveal,
-            optimize::optimize_open,
-            optimize::optimize_windows,
-            optimize::optimize_network,
-            optimize::optimize_parts,
-            optimize::optimize_startup,
-            optimize::optimize_fix,
-            optimize::optimize_undo,
             launcher::launcher_status,
             launcher::launcher_refresh,
             launcher::launcher_configure,
@@ -261,7 +249,6 @@ pub fn run() {
             jarvis::jarvis_action_undo,
             jarvis::voice::voice_take,
             jarvis::voice::voice_speak,
-            jarvis::voice::voice_welcome,
             jarvis::voice::voice_stop,
             jarvis::voice::voice_status,
             jarvis::voice::voice_configure,
