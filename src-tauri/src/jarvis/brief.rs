@@ -2,7 +2,7 @@
 //! mérite l'attention. Tout est calculé ici ; l'IA ne fait que le raconter.
 use super::facts::{change, date, duration, money, money_diff, number, plural, Block};
 use super::intent;
-use super::tools::{budgets, capital, computer, event_time, events, last_transaction, sessions, shopify_connected, shopify_report, total};
+use super::tools::{budgets, capital, computer, event_soon, event_time, events, last_transaction, sessions, shopify_connected, shopify_report, total};
 use crate::{db::Db, error::AppResult, finance, google, settings, system};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -91,22 +91,22 @@ fn finances(db: &Db, today: NaiveDate, b: &mut Block, cur: &str) -> AppResult<Op
         b.line("Épargne totale", money(s, cur));
     }
     if before > 0 && spent as f64 > before as f64 * 1.2 {
-        b.alerts.push(format!("Vos dépenses du mois sont en hausse de {} par rapport au mois dernier à la même date.", diff.unwrap_or_default().trim_start_matches('+')));
+        b.alerts.push(format!("Vous dépensez {} de plus que le mois dernier.", diff.unwrap_or_default().trim_start_matches('+')));
     }
     for (cat, limit) in budgets(db)? {
         let (s, _) = total(db, "expense", p.from, p.to, Some(&cat), None)?;
         let name = intent::category(&cat).map(|c| c.1.to_string()).unwrap_or_else(|| capital(&cat));
         if s > limit {
-            b.alerts.push(format!("Budget {name} dépassé : {} sur {}.", money(s, cur), money(limit, cur)));
+            b.alerts.push(format!("Le budget {} est dépassé de {}.", name.to_lowercase(), money(s - limit, cur)));
         } else if s as f64 >= limit as f64 * 0.9 {
-            b.alerts.push(format!("Budget {name} presque atteint : {} sur {}.", money(s, cur), money(limit, cur)));
+            b.alerts.push(format!("Il ne reste que {} en {}.", money(limit - s, cur), name.to_lowercase()));
         }
     }
     let old = (today - last).num_days();
     if old >= 10 {
-        b.alerts.push(format!("La dernière opération bancaire enregistrée date du {} : un import serait utile.", date(last)));
+        b.alerts.push(format!("Rien n'est noté dans vos finances depuis le {}.", date(last)));
     }
-    Ok(Some(format!("{} de dépenses ce mois-ci", money(spent, cur))))
+    Ok(Some(format!("{} de dépenses", money(spent, cur))))
 }
 
 fn sales(r: &Value, b: &mut Block) -> Option<(i64, i64, String)> {
@@ -122,9 +122,9 @@ fn sales(r: &Value, b: &mut Block) -> Option<(i64, i64, String)> {
     b.line("Chiffre d'affaires du mois", format!("{}{}", money(cents(revenue), currency), diff.as_ref().map(|c| format!(" ({c} par rapport au mois dernier à la même date)")).unwrap_or_default()));
     b.line("Commandes du mois", number(orders, 0));
     if before > 0.0 && revenue < before * 0.8 {
-        b.alerts.push(format!("Votre chiffre d'affaires du mois est en baisse de {}.", diff.unwrap_or_default().trim_start_matches('-')));
+        b.alerts.push(format!("Les ventes baissent de {} par rapport au mois dernier.", diff.unwrap_or_default().trim_start_matches('-')));
     }
-    let head = format!("{} de ventes en {}", money(cents(revenue), currency), plural(orders as usize, "commande", "commandes"));
+    let head = format!("{} de ventes", money(cents(revenue), currency));
     Some((cents(revenue), orders as i64, head))
 }
 
@@ -133,6 +133,7 @@ pub async fn block(app: &AppHandle) -> AppResult<Block> {
     let today = now.date_naive();
     let mut b = Block::new("Résumé");
     let mut head = vec![];
+    let mut coming: Option<String> = None;
 
     // Shopify d'abord : c'est la seule partie qui passe par internet.
     let month = intent::period("ce_mois", today).unwrap();
@@ -142,7 +143,7 @@ pub async fn block(app: &AppHandle) -> AppResult<Block> {
         None => b.line("Ventes", "boutique Shopify non connectée"),
         Some(Err(e)) => {
             b.line("Ventes", "lecture impossible");
-            b.alerts.push(format!("Je n'ai pas pu lire vos ventes : {e}."));
+            b.alerts.push(format!("Je n'arrive pas à lire vos ventes : {e}."));
         }
         Some(Ok(r)) => {
             sold = sales(&r, &mut b);
@@ -156,7 +157,7 @@ pub async fn block(app: &AppHandle) -> AppResult<Block> {
 
     if let Some(s) = system::latest(app) {
         let pc = computer(&s);
-        b.line("PC", pc.headline.split(" : ").nth(1).unwrap_or("").trim_end_matches('.').to_string());
+        b.line("PC", pc.lines.iter().filter(|l| ["Processeur", "Carte graphique", "Mémoire vive"].iter().any(|k| l.label.starts_with(k))).map(|l| format!("{} à {}", l.label.split(" (").next().unwrap_or("").to_lowercase(), l.value.split(',').next().unwrap_or(""))).collect::<Vec<_>>().join(", "));
         b.alerts.extend(pc.alerts);
     }
 
@@ -171,18 +172,18 @@ pub async fn block(app: &AppHandle) -> AppResult<Block> {
     match next.first() {
         None => b.line("Agenda, 7 prochains jours", "rien de prévu"),
         Some(e) => {
-            head.push(format!("prochain rendez-vous : {}, le {}", e.title, event_time(e)));
+            coming = Some(format!("Ensuite, {}, {}.", e.title, event_soon(e)));
             for e in next.iter().take(3) {
                 b.line(format!("Agenda, {}", event_time(e)), e.title.clone());
             }
             let soon = (now + Duration::hours(2)).format("%Y-%m-%dT%H:%M").to_string();
             if !e.all_day && e.start <= soon && e.start >= now.format("%Y-%m-%dT%H:%M").to_string() {
-                b.alerts.push(format!("« {} » commence bientôt, à {}.", e.title, &e.start[11..]));
+                b.alerts.push(format!("« {} » commence bientôt.", e.title));
             }
         }
     }
     if let Some(e) = google::last_error(&db) {
-        b.alerts.push(format!("La synchronisation Google Agenda a échoué : {e}"));
+        b.alerts.push(format!("Google Agenda ne répond pas : {e}"));
     }
 
     // Ce qui a changé.
@@ -199,7 +200,10 @@ pub async fn block(app: &AppHandle) -> AppResult<Block> {
         b.line(format!("Depuis votre dernier résumé ({})", ago(before.at, now)), text);
     }
 
-    b.headline = if head.is_empty() { "Peu de données pour l'instant.".into() } else { format!("{}.", capital(&head.join(", "))) };
+    b.headline = if head.is_empty() { "Rien à signaler.".into() } else { format!("{} ce mois-ci.", capital(&head.join(" et "))) };
+    if let Some(c) = coming {
+        b.headline += &format!(" {c}");
+    }
     Ok(b)
 }
 
@@ -238,7 +242,7 @@ mod tests {
         b.expense_cents = 7_000;
         assert_eq!(
             changes(&a, &b, (2, 6000), "EUR"),
-            ["2 nouvelles commandes, +40,50\u{a0}€ de chiffre d'affaires", "1 nouvelle opération bancaire, +20,00\u{a0}€ de dépenses", "2 parties jouées (1 h 40)"]
+            ["2 nouvelles commandes, +40,50\u{a0}€ de chiffre d'affaires", "1 nouvelle opération bancaire, +20\u{a0}€ de dépenses", "2 parties jouées (1 h 40)"]
         );
         // Changement de mois : les totaux repartent de zéro, on ne les compare pas.
         let mut jan = at(1, 2, 9);
@@ -257,8 +261,8 @@ mod tests {
         let mut b = Block::new("x");
         finances(&db, "2026-12-22".parse().unwrap(), &mut b, "EUR").unwrap();
         assert_eq!(b.alerts.len(), 4, "{:?}", b.alerts);
-        assert!(b.alerts[0].contains("en hausse de 210,0"));
-        assert!(b.alerts.iter().any(|a| a.starts_with("Budget Loisirs dépassé")) && b.alerts.iter().any(|a| a.starts_with("Budget Restaurants presque")));
+        assert!(b.alerts[0].contains("210,0\u{a0}% de plus"));
+        assert!(b.alerts.contains(&"Le budget loisirs est dépassé de 10\u{a0}€.".to_string()) && b.alerts.contains(&"Il ne reste que 5\u{a0}€ en restaurants.".to_string()));
         assert!(b.alerts[3].contains("2 décembre"));
         drop(db);
         let _ = std::fs::remove_dir_all(dir);

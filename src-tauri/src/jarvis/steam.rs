@@ -225,17 +225,17 @@ fn answer(game: &str, news: &[News], subject: Option<&str>) -> Block {
     let source = match subject {
         None => {
             b.excerpt = Some(overview(&plain(&latest.contents)));
-            b.headline = format!("Dernières notes de {game} : « {} », du {}.", latest.title, when(latest));
+            b.headline = format!("Les dernières notes de {game} : « {} », du {}.", latest.title, when(latest));
             latest
         }
         Some(s) => match patches.iter().find_map(|n| about(&plain(&n.contents), s).map(|e| (n, e))) {
             Some((n, e)) => {
                 b.excerpt = Some(e);
-                b.headline = format!("Dernière mention de « {s} » dans {game} : « {} », du {}.", n.title, when(n));
+                b.headline = format!("Oui, ça parle de « {s} » dans « {} », du {}.", n.title, when(n));
                 n
             }
             None => {
-                b.headline = format!("Rien sur « {s} » dans les dernières notes de {game} publiées sur Steam (je suis remonté jusqu'au {}).", when(patches.last().unwrap()));
+                b.headline = format!("Rien sur « {s} » dans les notes de {game} depuis le {}.", when(patches.last().unwrap()));
                 latest
             }
         },

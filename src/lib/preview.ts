@@ -163,8 +163,8 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
       if (a.id === "d1") return { draft: { id: "d2", question: "", system: "", web: false, followUp: true, estimate: 0.03, remaining: 4.55, items: [{ title: "Finances, cette année", on: true, lines: ["Cette année : 13 420,00 € de dépenses.", "- Dépenses « Abonnements » : 1 152,00 €"] }] } } as T;
       return { answer: { text: "Commencez par les abonnements : 96,00 € par mois, 1 152,00 € cette année. C'est la dépense la plus facile à réduire, car elle repart toute seule chaque mois, sans vous demander votre avis.", by: "claude", note: null, blocks: [], actions: [], exclusive: false, undo: null, suggest: false, sources: [{ title: "Exemple de source", url: "https://example.com" }], cost: 0.041 } } as T;
     }
-    case "jarvis_action_confirm": return { text: "Dépense de 25,00 € ajoutée.", undo: "u2" } as T;
-    case "jarvis_action_undo": return "C'est annulé, tout est revenu comme avant." as T;
+    case "jarvis_action_confirm": return { text: "C'est noté.", undo: "u2" } as T;
+    case "jarvis_action_undo": return "C'est annulé." as T;
     case "jarvis_configure": mem.jarvis = a.value; return null as T;
     case "jarvis_test":
       await new Promise((r) => setTimeout(r, 900));
@@ -174,25 +174,25 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
       const block = (title: string, lines: [string, string][], more = {}) => ({ title, headline: "", lines: lines.map(([label, value]) => ({ label, value })), alerts: [], excerpt: null, link: null, ...more });
       const base = { suggest: false, sources: [], cost: null, actions: [], exclusive: false, undo: null };
       const card = (title: string, lines: [string, string][], button: string, danger = false) => ({ id: title + lines[0][1], title, lines: lines.map(([label, value]) => ({ label, value })), button, danger });
-      if (/th[eè]me/i.test(a.question)) return { ...base, by: "pulse", note: null, blocks: [], text: "C'est réglé.", undo: "u1" } as T;
+      if (/th[eè]me/i.test(a.question)) return { ...base, by: "pulse", note: null, blocks: [], text: "C'est fait.", undo: "u1" } as T;
       if (/supprime/i.test(a.question))
-        return { ...base, by: "pulse", note: null, blocks: [], text: "Plusieurs opérations correspondent : laquelle faut-il supprimer ?", exclusive: true, actions: [
-          card("Supprimer : dépense", [["Montant", "32,00 €"], ["Libellé", "Sushi Shop"], ["Date", "dimanche 20 décembre 2026"]], "Supprimer", true),
-          card("Supprimer : dépense", [["Montant", "42,50 €"], ["Libellé", "Sushi Léon"], ["Date", "mercredi 2 décembre 2026"]], "Supprimer", true),
+        return { ...base, by: "pulse", note: null, blocks: [], text: "J'en vois plusieurs. Laquelle je supprime ?", exclusive: true, actions: [
+          card("Dépense", [["Montant", "32 €"], ["Libellé", "Sushi Shop"], ["Date", "dimanche 20 décembre"]], "Supprimer", true),
+          card("Dépense", [["Montant", "42,50 €"], ["Libellé", "Sushi Léon"], ["Date", "mercredi 2 décembre"]], "Supprimer", true),
         ] } as T;
       if (/ajoute/i.test(a.question))
-        return { ...base, by: "pulse", note: null, blocks: [], text: "Voici ce que je vais ajouter à vos finances.", actions: [card("Ajouter : dépense", [["Montant", "25,00 €"], ["Libellé", "Restaurant"], ["Catégorie", "Restaurants"], ["Date", "lundi 21 décembre 2026"]], "Ajouter")] } as T;
+        return { ...base, by: "pulse", note: null, blocks: [], text: "25 € en restaurants, hier. Je note ?", actions: [card("Nouvelle dépense", [["Montant", "25 €"], ["Catégorie", "Restaurants"], ["Date", "lundi 21 décembre"]], "Ajouter")] } as T;
       if (/buff|nerf/i.test(a.question))
         return { ...base,
-          text: "Dernière mention de « Hela » dans Marvel Rivals : « Version 5.5 Patch Notes », du 18 décembre.", by: "pulse",
-          note: "Partie en cours : je réponds sans l'IA, pour laisser la carte graphique au jeu.",
+          text: "Oui, ça parle de « Hela » dans « Version 5.5 Patch Notes », du 18 décembre.", by: "pulse",
+          note: "Sans l'IA pendant la partie.",
           blocks: [block("Notes de mise à jour, Marvel Rivals", [], { excerpt: "Hela\n- Damage reduced from 75 to 70.\n- Range increased to 40m.", link: "https://store.steampowered.com/" })],
         } as T;
       if (/restaurant/i.test(a.question))
-        return { ...base, text: "74,50 € en restaurants ce mois-ci, en 2 opérations : 24,50 € de plus que le mois dernier à la même date. Votre budget de 60,00 € n'y a pas survécu.", by: "ai", note: null, blocks: [block("Finances, ce mois-ci", [["Dépensé", "74,50 €"], ["Le mois dernier à la même date", "50,00 €"], ["Écart", "+24,50 € (+49,0 %)"], ["20 décembre, Sushi", "32,00 €"]], { alerts: ["Le budget Restaurants est dépassé de 14,50 €."] })] } as T;
+        return { ...base, text: "74,50 €. Le budget est dépassé de 14,50 €.", by: "ai", note: null, blocks: [block("Finances, ce mois-ci", [["Dépensé", "74,50 €"], ["Le mois dernier à la même date", "50,00 €"], ["Écart", "+24,50 € (+49,0 %)"], ["20 décembre, Sushi", "32,00 €"]], { alerts: ["Le budget Restaurants est dépassé de 14,50 €."] })] } as T;
       if (/conomiser/i.test(a.question))
-        return { ...base, suggest: true, text: "Cette question mérite mieux que moi. Je peux la confier à Claude : vous verrez d'abord exactement ce qui serait envoyé.", by: "pulse", note: null, blocks: [] } as T;
-      return { ...base, text: "Votre boutique a réalisé 1 240,50 € ce mois-ci en 18 commandes, et vos dépenses atteignent 1 078,59 €. Depuis hier soir : 2 nouvelles commandes, pour 84,00 €. À surveiller : le budget Restaurants est dépassé, et un point fournisseur vous attend à 14:00.", by: "ai", note: null, blocks: [block("Résumé", [["Chiffre d'affaires du mois", "1 240,50 €"], ["Commandes du mois", "18"], ["Dépenses du mois", "1 078,59 €"], ["PC", "processeur à 12 %, carte graphique à 4 %, mémoire à 44 %"]], { alerts: ["Budget Restaurants dépassé : 74,50 € sur 60,00 €."] })] } as T;
+        return { ...base, suggest: true, text: "Là, ça me dépasse. Je demande à Claude ?", by: "pulse", note: null, blocks: [] } as T;
+      return { ...base, text: "1 240,50 € de ventes et 1 078,59 € de dépenses ce mois-ci. Deux commandes de plus depuis hier, et les restos débordent un peu.", by: "ai", note: null, blocks: [block("Résumé", [["Chiffre d'affaires du mois", "1 240,50 €"], ["Commandes du mois", "18"], ["Dépenses du mois", "1 078,59 €"], ["PC", "processeur à 12 %, carte graphique à 4 %, mémoire à 44 %"]], { alerts: ["Budget Restaurants dépassé : 74,50 € sur 60,00 €."] })] } as T;
     }
     case "launcher_status": return { config: (mem.web ??= { browser: "", sites: [{ name: "Ma boutique", url: "https://admin.shopify.com/store/exemple" }] }), browsers: [{ id: "chrome", name: "Google Chrome" }, { id: "firefox", name: "Mozilla Firefox" }], apps: 87, games: 6 } as T;
     case "launcher_configure": mem.web = a.value; return null as T;

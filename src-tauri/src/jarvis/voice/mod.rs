@@ -323,7 +323,7 @@ fn wake_session(app: &AppHandle, c: &Config) -> AppResult<()> {
                     st.waking.store(false, Ordering::Relaxed);
                     window::release_escape(app);
                     duck(app, false);
-                    emit(app, "error", json!("Je n'ai pas entendu de question. Dites « OK Jarvis », puis votre question."));
+                    emit(app, "error", json!("Je n'ai pas entendu la suite."));
                 }
             }
         }
@@ -429,7 +429,7 @@ fn deliver(app: &AppHandle, result: AppResult<String>) {
         Ok(t) if t.is_empty() => {
             window::release_escape(app);
             duck(app, false);
-            emit(app, "error", json!("Je n'ai rien entendu. Maintenez le raccourci pendant que vous parlez."));
+            emit(app, "error", json!("Je n'ai rien entendu. Gardez le raccourci appuyé en parlant."));
         }
         Err(e) => {
             window::release_escape(app);
@@ -690,7 +690,7 @@ pub fn voice_uninstall(app: AppHandle) -> AppResult<()> {
 /// Essai de la voix avec les réglages affichés.
 #[tauri::command]
 pub async fn voice_test_speak(app: AppHandle) -> AppResult<()> {
-    let r = say(&app, "Bonjour. Je suis Jarvis, à votre service. Il est 14:05, et votre budget restaurants tient encore à 12,50 €.", &config(&app)).await;
+    let r = say(&app, "Bonjour, c'est Jarvis. Il est 14:05, et il vous reste 12,50 € pour les restos.", &config(&app)).await;
     if r.is_err() {
         hush(&app);
         duck(&app, false);

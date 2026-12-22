@@ -2,7 +2,7 @@
 //! va changer. Les données ne sont écrites qu'après validation ; chaque action garde de quoi
 //! revenir en arrière. L'IA ne passe jamais par ici : elle ne peut ni valider ni exécuter.
 use super::command::{MediaAsk, Request, Target};
-use super::facts::{date as short_date, money, Line};
+use super::facts::{date as short_date, hour, money, near, Line};
 use super::intent;
 use super::tools::{capital, shorten};
 use super::voice;
@@ -57,6 +57,9 @@ pub struct Plan {
     pub op: Op,
     /// Sans conséquence sur les données : fait tout de suite, avec « Annuler ».
     pub now: bool,
+    /// La fiche en une phrase, et la question qui la suit.
+    pub said: String,
+    pub ask: &'static str,
 }
 
 #[derive(Debug, Default)]
@@ -67,6 +70,11 @@ pub struct Prepared {
     pub say: String,
 }
 
+/// « 25 € pour Restaurant, hier. » : la fiche en une phrase, lue telle quelle à voix haute.
+fn told(p: Plan, said: impl Into<String>, ask: &'static str) -> Plan {
+    Plan { said: said.into(), ask, ..p }
+}
+
 fn line(label: &str, value: impl Into<String>) -> Line {
     Line { label: label.into(), value: value.into() }
 }
@@ -74,7 +82,7 @@ fn line(label: &str, value: impl Into<String>) -> Line {
 fn plan(title: impl Into<String>, lines: Vec<Line>, button: &'static str, op: Op) -> Plan {
     let danger = matches!(op, Op::DeleteTx(_) | Op::DeleteEvent(_)) || matches!(op, Op::Budget(_, 0));
     let now = matches!(op, Op::Media(_) | Op::Page(_) | Op::Open(_) | Op::Browse(_)) || matches!(&op, Op::Setting { key, .. } if matches!(*key, "theme" | "accent" | "motion" | "scale" | "volume"));
-    Plan { card: Card { id: uuid::Uuid::new_v4().to_string(), title: title.into(), lines, danger, button }, op, now }
+    Plan { card: Card { id: uuid::Uuid::new_v4().to_string(), title: title.into(), lines, danger, button }, op, now, said: String::new(), ask: "" }
 }
 
 impl Prepared {
@@ -84,16 +92,22 @@ impl Prepared {
     fn one(say: impl Into<String>, p: Plan) -> Self {
         Prepared { plans: vec![p], exclusive: false, say: say.into() }
     }
+    /// Une seule action : sa phrase, puis la question.
+    fn ask(p: Plan) -> Self {
+        Self::one(format!("{} {}", p.said, p.ask), p)
+    }
 }
 
 // ---------------- Mise en forme ----------------
 
-fn day(d: NaiveDate) -> String {
+fn day(d: NaiveDate, today: NaiveDate) -> String {
     const DAYS: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
-    format!("{} {} {}", DAYS[d.weekday().num_days_from_monday() as usize], short_date(d), d.year())
+    let year = if d.year() == today.year() { String::new() } else { format!(" {}", d.year()) };
+    format!("{} {}{year}", DAYS[d.weekday().num_days_from_monday() as usize], short_date(d))
 }
 
-fn when(start: &str, end: &str, all_day: bool) -> String {
+fn when(start: &str, end: &str, all_day: bool, today: NaiveDate) -> String {
+    let day = |d| day(d, today);
     let p = |s: &str| NaiveDateTime::parse_from_str(s, MINUTE);
     match (p(start), p(end)) {
         (Ok(a), _) if all_day => format!("{}, toute la journée", day(a.date())),
@@ -101,6 +115,29 @@ fn when(start: &str, end: &str, all_day: bool) -> String {
         (Ok(a), Ok(b)) => format!("{} à {}, jusqu'au {} à {}", day(a.date()), a.format("%H:%M"), day(b.date()), b.format("%H:%M")),
         _ => start.into(),
     }
+}
+
+/// « demain à 15 h », « vendredi », « le 12 janvier à 9 h 30 ».
+fn soon(start: &str, all_day: bool, today: NaiveDate) -> String {
+    match NaiveDateTime::parse_from_str(start, MINUTE) {
+        Ok(t) if all_day => near(t.date(), today),
+        Ok(t) => format!("{} à {}", near(t.date(), today), hour(t.time())),
+        _ => start.into(),
+    }
+}
+
+/// « 25 € pour Restaurant », « 25 € en transport », « 100 € d'épargne ».
+fn tx_said(t: &TxInput, cur: &str, today: NaiveDate) -> String {
+    let what = match (t.kind.as_str(), if is_plain(t) { "" } else { t.description.trim() }) {
+        ("saving", _) => "d'épargne".to_string(),
+        ("income", "") => "de revenus".into(),
+        ("income", d) => format!("reçus, {}", shorten(d, 40)),
+        (_, "") if t.category == "autres" => "de dépense".into(),
+        (_, "") => format!("en {}", category_name(&t.category).to_lowercase()),
+        (_, d) => format!("pour {}", shorten(d, 40)),
+    };
+    let when = t.date.parse().map(|d| near(d, today)).unwrap_or_else(|_| t.date.clone());
+    format!("{} {what}, {when}.", money(t.amount_cents, cur))
 }
 
 fn category_name(id: &str) -> String {
@@ -121,13 +158,27 @@ fn kind_name(k: &str) -> &'static str {
     }
 }
 
-fn tx_lines(t: &TxInput, cur: &str) -> Vec<Line> {
+fn tx_lines(t: &TxInput, cur: &str, today: NaiveDate) -> Vec<Line> {
     let mut l = vec![line("Montant", money(t.amount_cents, cur))];
     if !t.description.is_empty() {
         l.push(line("Libellé", shorten(&t.description, 60)));
     }
     l.push(line("Catégorie", category_name(&t.category)));
-    l.push(line("Date", t.date.parse().map(day).unwrap_or_else(|_| t.date.clone())));
+    l.push(line("Date", t.date.parse().map(|d| day(d, today)).unwrap_or_else(|_| t.date.clone())));
+    l
+}
+
+/// « Restaurant » dans « Restaurants » : le libellé n'apprend rien de plus.
+fn is_plain(t: &TxInput) -> bool {
+    let root = |s: &str| norm(s).trim().trim_end_matches('s').to_string();
+    let said = root(&t.description);
+    said.is_empty() || said == root(&category_name(&t.category)) || (said == "resto" && t.category == "restaurants")
+}
+
+/// Fiche sans répétition.
+fn tx_card(t: &TxInput, cur: &str, today: NaiveDate) -> Vec<Line> {
+    let mut l = tx_lines(t, cur, today);
+    l.retain(|x| x.label != "Libellé" || !is_plain(t));
     l
 }
 
@@ -199,13 +250,16 @@ fn described(t: &Target) -> String {
 }
 
 /// Une fiche par correspondance, ou une phrase s'il n'y en a aucune ou trop.
-fn choose(mut plans: Vec<Plan>, none: String, one: &str, many: &str) -> Prepared {
+fn choose(mut plans: Vec<Plan>, t: &Target, many: &str) -> Prepared {
     match plans.len() {
-        0 => Prepared::say(none),
-        1 => Prepared::one(one, plans.remove(0)),
+        0 => Prepared::say(match described(t) {
+            d if d.is_empty() => "Je ne trouve rien qui corresponde.".into(),
+            d => format!("Je ne trouve rien pour{d}."),
+        }),
+        1 => Prepared::ask(plans.remove(0)),
         n => {
             plans.truncate(CHOICES);
-            let more = if n > CHOICES { format!(" J'en ai trouvé {n}, voici les {CHOICES} premières possibilités : précisez la date ou le montant si besoin.") } else { String::new() };
+            let more = if n > CHOICES { format!(" J'en montre {CHOICES} sur {n}.") } else { String::new() };
             Prepared { plans, exclusive: true, say: format!("{many}{more}") }
         }
     }
@@ -214,7 +268,7 @@ fn choose(mut plans: Vec<Plan>, none: String, one: &str, many: &str) -> Prepared
 fn google_only(list: &[Event]) -> bool {
     !list.is_empty() && list.iter().all(|e| e.source != "local")
 }
-const GOOGLE: &str = "Cet événement vient de Google Agenda : je peux le lire, mais il se modifie dans Google Agenda.";
+const GOOGLE: &str = "Celui-là vient de Google Agenda, il se change là-bas.";
 
 // ---------------- Préparer ----------------
 
@@ -223,7 +277,7 @@ pub fn prepare(db: &Db, r: Request, now: NaiveDateTime) -> AppResult<Prepared> {
     let cur = currency.as_str();
     let today = now.date();
     Ok(match r {
-        Request::AddTx { cents: None, .. } => Prepared::say("Il me manque le montant. Par exemple : « ajoute une dépense de 25 € au restaurant »."),
+        Request::AddTx { cents: None, .. } => Prepared::say("Il me manque le montant."),
         Request::AddTx { kind, cents: Some(amount_cents), category, label, date } => {
             let category = category.unwrap_or(match kind {
                 "income" => "autres-revenus",
@@ -231,21 +285,26 @@ pub fn prepare(db: &Db, r: Request, now: NaiveDateTime) -> AppResult<Prepared> {
                 _ => "autres",
             });
             let t = TxInput { kind: kind.into(), amount_cents, category: category.into(), description: label, date: date.format("%Y-%m-%d").to_string() };
-            let mut lines = tx_lines(&t, cur);
+            let mut lines = tx_card(&t, cur, today);
             // Même montant, même jour : sans doute déjà saisie ou importée.
             let twin = find_tx(db, &Target { cents: Some(amount_cents), date: Some(date), ..Default::default() }, today)?.into_iter().find(|x| x.kind == kind);
+            let double = twin.is_some();
             if let Some(x) = twin {
                 lines.push(line("Attention", format!("une opération identique existe déjà ce jour-là{}", if x.description.is_empty() { String::new() } else { format!(" ({})", shorten(&x.description, 30)) })));
             }
-            Prepared::one("Voici ce que je vais ajouter à vos finances.", plan(format!("Ajouter : {}", kind_name(kind).to_lowercase()), lines, "Ajouter", Op::AddTx(t)))
+            let mut said = tx_said(&t, cur, today);
+            if double {
+                said += " Il y en a déjà une identique ce jour-là.";
+            }
+            Prepared::ask(told(plan(format!("Nouvelle {}", kind_name(kind).to_lowercase()).replace("Nouvelle revenu", "Nouveau revenu"), lines, "Ajouter", Op::AddTx(t)), said, if double { "Je note quand même ?" } else { "Je note ?" }))
         }
-        Request::RemoveTx(t) if t.text.is_empty() && t.cents.is_none() && t.date.is_none() && !t.last => Prepared::say("Quelle opération faut-il supprimer ? Donnez-moi son libellé, son montant ou sa date."),
+        Request::RemoveTx(t) if t.text.is_empty() && t.cents.is_none() && t.date.is_none() && !t.last => Prepared::say("Laquelle ? Il me faut un nom, un montant ou une date."),
         Request::RemoveTx(t) => {
-            let plans = find_tx(db, &t, today)?.iter().map(|x| delete_tx(x, cur)).collect();
-            choose(plans, format!("Je n'ai trouvé aucune opération{}.", described(&t)), "Voici l'opération que je vais supprimer.", "Plusieurs opérations correspondent : laquelle faut-il supprimer ?")
+            let plans = find_tx(db, &t, today)?.iter().map(|x| delete_tx(x, cur, today)).collect();
+            choose(plans, &t, "J'en vois plusieurs. Laquelle je supprime ?")
         }
-        Request::EditTx { cents: None, category: None, date: None, .. } => Prepared::say("Que faut-il changer ? Par exemple : « change la dépense Sushi à 30 € »."),
-        Request::EditTx { target: t, .. } if t.text.is_empty() && t.cents.is_none() && t.date.is_none() && !t.last => Prepared::say("Quelle opération faut-il modifier ? Donnez-moi son libellé ou son montant."),
+        Request::EditTx { cents: None, category: None, date: None, .. } => Prepared::say("Je change quoi ? Par exemple : « passe Sushi à 30 € »."),
+        Request::EditTx { target: t, .. } if t.text.is_empty() && t.cents.is_none() && t.date.is_none() && !t.last => Prepared::say("Laquelle ? Il me faut un nom ou un montant."),
         Request::EditTx { target, cents, category, date } => {
             let mut plans = vec![];
             for x in find_tx(db, &target, today)? {
@@ -264,39 +323,46 @@ pub fn prepare(db: &Db, r: Request, now: NaiveDateTime) -> AppResult<Prepared> {
                     continue;
                 }
                 // Avant → après, uniquement sur ce qui change.
-                let lines = tx_lines(&old, cur).into_iter().zip(tx_lines(&new, cur)).map(|(a, b)| if a == b { a } else { line(&a.label, format!("{} → {}", a.value, b.value)) }).collect();
-                plans.push(plan("Modifier l'opération", lines, "Modifier", Op::EditTx(x.id, new)));
+                let pairs: Vec<_> = tx_lines(&old, cur, today).into_iter().zip(tx_lines(&new, cur, today)).collect();
+                let name = if old.description.is_empty() { category_name(&old.category) } else { shorten(&old.description, 40) };
+                let said = format!("{name} passe {}.", pairs.iter().filter(|(a, b)| a != b).map(|(a, b)| if a.label == "Montant" { format!("de {} à {}", a.value, b.value) } else if a.label == "Date" { format!("au {}", b.value) } else { format!("en {}", b.value.to_lowercase()) }).collect::<Vec<_>>().join(", "));
+                let lines = pairs.into_iter().map(|(a, b)| if a == b { a } else { line(&a.label, format!("{} → {}", a.value, b.value)) }).collect();
+                plans.push(told(plan("Modifier", lines, "Modifier", Op::EditTx(x.id, new)), said, "Je change ?"));
             }
-            choose(plans, format!("Je n'ai trouvé aucune opération à modifier{}.", described(&target)), "Voici la modification.", "Plusieurs opérations correspondent : laquelle faut-il modifier ?")
+            choose(plans, &target, "J'en vois plusieurs. Laquelle je change ?")
         }
-        Request::AddEvent { title, .. } if title.is_empty() => Prepared::say("Quel est le nom de l'événement ? Par exemple : « ajoute un rendez-vous dentiste demain à 15 h »."),
-        Request::AddEvent { date: None, time: None, title, .. } => Prepared::say(format!("Pour quel jour faut-il noter « {title} » ?")),
+        Request::AddEvent { title, .. } if title.is_empty() => Prepared::say("Je note quoi ? Par exemple : « dentiste demain à 15 h »."),
+        Request::AddEvent { date: None, time: None, title, .. } => Prepared::say(format!("« {title} », c'est quel jour ?")),
         Request::AddEvent { title, date, time, end, minutes } => {
             // Une heure sans jour : aujourd'hui, ou demain si elle est passée.
             let date = date.unwrap_or(if time.map(|t| t <= now.time()).unwrap_or(false) { today + Duration::days(1) } else { today });
             let e = event(title, date, time, end, minutes);
-            let mut lines = vec![line("Titre", e.title.clone()), line("Quand", when(&e.start, &e.end, e.all_day))];
+            let mut lines = vec![line("Titre", e.title.clone()), line("Quand", when(&e.start, &e.end, e.all_day, today))];
             if let Some(m) = e.reminder_minutes {
-                lines.push(line("Rappel", format!("{m} min avant")));
+                lines.push(line("Rappel", format!("rappel {m} min avant")));
             }
+            let mut said = format!("{}, {}.", capital(&e.title), soon(&e.start, e.all_day, today));
+            let mut ask = "Je note ?";
             if let Some(x) = agenda::between(db, &e.start, &e.end)?.iter().find(|x| !x.all_day && !e.all_day && x.end > e.start) {
                 lines.push(line("Attention", format!("en même temps que « {} »", shorten(&x.title, 40))));
+                said += &format!(" C'est en même temps que « {} ».", shorten(&x.title, 40));
+                ask = "Je note quand même ?";
             }
             if crate::google::connected(db) {
-                lines.push(line("Où", "dans Pulse seulement, pas dans Google Agenda"));
+                lines.push(line("Où", "dans Pulse, pas dans Google Agenda"));
             }
-            Prepared::one("Voici ce que je vais ajouter à votre agenda.", plan("Ajouter à l'agenda", lines, "Ajouter", Op::AddEvent(e)))
+            Prepared::ask(told(plan("Agenda", lines, "Ajouter", Op::AddEvent(e)), said, ask))
         }
-        Request::RemoveEvent(t) if t.text.is_empty() && t.date.is_none() => Prepared::say("Quel événement faut-il supprimer ? Donnez-moi son nom ou son jour."),
+        Request::RemoveEvent(t) if t.text.is_empty() && t.date.is_none() => Prepared::say("Lequel ? Il me faut un nom ou un jour."),
         Request::RemoveEvent(t) => {
             let list = find_events(db, &t, now)?;
             if google_only(&list) {
                 return Ok(Prepared::say(GOOGLE));
             }
-            let plans = list.iter().filter(|e| e.source == "local").map(delete_event).collect();
-            choose(plans, format!("Je n'ai trouvé aucun événement à venir{}.", described(&t)), "Voici l'événement que je vais supprimer.", "Plusieurs événements correspondent : lequel faut-il supprimer ?")
+            let plans = list.iter().filter(|e| e.source == "local").map(|e| delete_event(e, today)).collect();
+            choose(plans, &t, "J'en vois plusieurs. Lequel je supprime ?")
         }
-        Request::MoveEvent { target: t, .. } if t.text.is_empty() && t.date.is_none() => Prepared::say("Quel événement faut-il déplacer ? Donnez-moi son nom."),
+        Request::MoveEvent { target: t, .. } if t.text.is_empty() && t.date.is_none() => Prepared::say("Lequel ? Il me faut son nom."),
         Request::MoveEvent { target, date, time, shift } => {
             let list = find_events(db, &target, now)?;
             if google_only(&list) {
@@ -308,28 +374,33 @@ pub fn prepare(db: &Db, r: Request, now: NaiveDateTime) -> AppResult<Prepared> {
                 if new.start == e.start && new.end == e.end {
                     continue;
                 }
-                let lines = vec![line("Titre", e.title.clone()), line("Avant", when(&e.start, &e.end, e.all_day)), line("Après", when(&new.start, &new.end, new.all_day))];
-                plans.push(plan("Déplacer l'événement", lines, "Déplacer", Op::EditEvent(e.id.clone(), new)));
+                let lines = vec![line("Titre", e.title.clone()), line("Quand", format!("{} → {}", when(&e.start, &e.end, e.all_day, today), when(&new.start, &new.end, new.all_day, today)))];
+                let said = format!("{} passe à {}.", capital(&e.title), soon(&new.start, new.all_day, today)).replace("passe à le ", "passe au ");
+                plans.push(told(plan("Déplacer", lines, "Déplacer", Op::EditEvent(e.id.clone(), new)), said, "Je déplace ?"));
             }
-            choose(plans, format!("Je n'ai trouvé aucun événement à déplacer{}.", described(&target)), "Voici le changement.", "Plusieurs événements correspondent : lequel faut-il déplacer ?")
+            choose(plans, &target, "J'en vois plusieurs. Lequel je déplace ?")
         }
         Request::Remove(t) => {
-            let mut plans: Vec<Plan> = find_events(db, &t, now)?.iter().filter(|e| e.source == "local").map(delete_event).collect();
-            plans.extend(find_tx(db, &t, today)?.iter().map(|x| delete_tx(x, cur)));
-            choose(plans, format!("Je n'ai rien trouvé{} dans vos finances ni dans votre agenda.", described(&t)), "Voici ce que je vais supprimer.", "Plusieurs éléments correspondent : lequel faut-il supprimer ?")
+            let mut plans: Vec<Plan> = find_events(db, &t, now)?.iter().filter(|e| e.source == "local").map(|e| delete_event(e, today)).collect();
+            plans.extend(find_tx(db, &t, today)?.iter().map(|x| delete_tx(x, cur, today)));
+            choose(plans, &t, "J'en vois plusieurs. Lequel je supprime ?")
         }
-        Request::Budget { category: None, .. } => Prepared::say("Pour quelle catégorie ? Par exemple : « mets le budget restaurants à 150 € »."),
-        Request::Budget { cents: None, .. } => Prepared::say("Quel montant faut-il fixer pour ce budget ?"),
+        Request::Budget { category: None, .. } => Prepared::say("Le budget de quelle catégorie ?"),
+        Request::Budget { cents: None, .. } => Prepared::say("À combien, ce budget ?"),
         Request::Budget { category: Some(c), cents: Some(new) } => {
             let old = budget(db, c)?;
             if old.unwrap_or(0) == new {
-                return Ok(Prepared::say(if new == 0 { format!("Il n'y a pas de budget « {} ».", category_name(c)) } else { "Ce budget est déjà à ce montant.".into() }));
+                return Ok(Prepared::say(if new == 0 { format!("Il n'y a pas de budget {}.", category_name(c).to_lowercase()) } else { "C'est déjà son montant.".into() }));
             }
-            let lines = vec![line("Catégorie", category_name(c)), line("Avant", old.map(|o| money(o, cur)).unwrap_or_else(|| "aucun".into())), line("Après", if new == 0 { "aucun".into() } else { money(new, cur) })];
-            Prepared::one("Voici le changement de budget.", plan("Budget mensuel", lines, if new == 0 { "Supprimer" } else { "Modifier" }, Op::Budget(c.into(), new)))
+            let name = category_name(c);
+            let after = if new == 0 { "aucun".into() } else { money(new, cur) };
+            let lines = vec![line("Catégorie", name.clone()), line("Montant", format!("{} → {after}", old.map(|o| money(o, cur)).unwrap_or_else(|| "aucun".into())))];
+            let (said, ask) = if new == 0 { (format!("Plus de budget {}.", name.to_lowercase()), "Je supprime ?") } else { (format!("Budget {} à {after} par mois.", name.to_lowercase()), "Je change ?") };
+            Prepared::ask(told(plan("Budget", lines, if new == 0 { "Supprimer" } else { "Modifier" }, Op::Budget(c.into(), new)), said, ask))
         }
         Request::Setting { area, key, value, label, shown } => {
-            Prepared::one("Voici le réglage que je vais changer.", plan("Modifier un réglage", vec![line(label, shown)], "Modifier", Op::Setting { area, key, value }))
+            let said = format!("{label} : {}.", shown.to_lowercase());
+            Prepared::ask(told(plan("Réglage", vec![line(label, format!("{} : {}", label, shown.to_lowercase()))], "Modifier", Op::Setting { area, key, value }), said, "Je change ?"))
         }
         Request::Media(m) => Prepared::one("", plan("", vec![], "", Op::Media(m))),
         Request::Page(p) => Prepared::one("", plan("", vec![], "", Op::Page(p))),
@@ -367,12 +438,12 @@ pub fn resolve(app: &AppHandle, r: &Request) -> Option<Prepared> {
                 0 => {
                     let mut p = plan(format!("Chercher « {} » sur internet", shorten(name, 40)), vec![], "Chercher", Op::Browse(launcher::lookup(name, false)));
                     p.now = false;
-                    Prepared::one(format!("Je ne trouve pas « {name} » sur ce PC."), p)
+                    Prepared::one(format!("Je ne trouve pas « {name} » sur ce PC. Je cherche sur internet ?"), p)
                 }
                 _ => Prepared {
                     plans: found.into_iter().map(|e| plan(e.name.clone(), vec![], "Ouvrir", Op::Open(e))).collect(),
                     exclusive: true,
-                    say: "Plusieurs applications correspondent : laquelle faut-il ouvrir ?".into(),
+                    say: "J'en vois plusieurs. Laquelle ?".into(),
                 },
             })
         }
@@ -380,12 +451,14 @@ pub fn resolve(app: &AppHandle, r: &Request) -> Option<Prepared> {
     }
 }
 
-fn delete_tx(x: &Transaction, cur: &str) -> Plan {
-    plan(format!("Supprimer : {}", kind_name(&x.kind).to_lowercase()), tx_lines(&tx_input(x), cur), "Supprimer", Op::DeleteTx(x.id.clone()))
+fn delete_tx(x: &Transaction, cur: &str, today: NaiveDate) -> Plan {
+    let t = tx_input(x);
+    told(plan(kind_name(&x.kind), tx_card(&t, cur, today), "Supprimer", Op::DeleteTx(x.id.clone())), tx_said(&t, cur, today), "Je supprime ?")
 }
 
-fn delete_event(e: &Event) -> Plan {
-    plan("Supprimer de l'agenda", vec![line("Titre", e.title.clone()), line("Quand", when(&e.start, &e.end, e.all_day))], "Supprimer", Op::DeleteEvent(e.id.clone()))
+fn delete_event(e: &Event, today: NaiveDate) -> Plan {
+    let lines = vec![line("Titre", e.title.clone()), line("Quand", when(&e.start, &e.end, e.all_day, today))];
+    told(plan("Agenda", lines, "Supprimer", Op::DeleteEvent(e.id.clone())), format!("{}, {}.", capital(&e.title), soon(&e.start, e.all_day, today)), "Je supprime ?")
 }
 
 fn event(title: String, date: NaiveDate, time: Option<NaiveTime>, end: Option<NaiveTime>, minutes: Option<i64>) -> EventInput {
@@ -450,38 +523,38 @@ fn snapshot(db: &Db, table: &'static str, id: &str) -> AppResult<Row> {
     let conn = db.0.lock();
     let mut st = conn.prepare(&format!("SELECT * FROM {table} WHERE id = ?1"))?;
     let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
-    st.query_row(params![id], |r| names.iter().enumerate().map(|(i, n)| Ok((n.clone(), r.get::<_, Sql>(i)?))).collect()).map_err(|_| AppError::msg("Cet élément n'existe plus : il a peut-être déjà été supprimé."))
+    st.query_row(params![id], |r| names.iter().enumerate().map(|(i, n)| Ok((n.clone(), r.get::<_, Sql>(i)?))).collect()).map_err(|_| AppError::msg("Il n'existe plus, sans doute déjà supprimé."))
 }
 
 /// Écrit en base. `None` pour une action qui n'y touche pas.
 fn write(db: &Db, op: &Op) -> AppResult<Option<(String, &'static str, Undo)>> {
     Ok(Some(match op {
-        Op::AddTx(t) => (format!("{} de {} ajouté{}.", kind_name(&t.kind), money(t.amount_cents, &finance::currency(db)), if t.kind == "income" { "" } else { "e" }), "finance", Undo::Remove("transactions", finance::add(db, t)?)),
+        Op::AddTx(t) => ("C'est noté.".into(), "finance", Undo::Remove("transactions", finance::add(db, t)?)),
         Op::EditTx(id, t) => {
             let old = snapshot(db, "transactions", id)?;
             finance::update(db, id, t)?;
-            ("Opération modifiée.".into(), "finance", Undo::Restore("transactions", old))
+            ("C'est changé.".into(), "finance", Undo::Restore("transactions", old))
         }
         Op::DeleteTx(id) => {
             let old = snapshot(db, "transactions", id)?;
             db.0.lock().execute("DELETE FROM transactions WHERE id = ?1", params![id])?;
-            ("Opération supprimée.".into(), "finance", Undo::Restore("transactions", old))
+            ("C'est supprimé.".into(), "finance", Undo::Restore("transactions", old))
         }
-        Op::AddEvent(e) => (format!("« {} » est dans votre agenda.", e.title), "agenda", Undo::Remove("events", agenda::create(db, e)?)),
+        Op::AddEvent(e) => ("C'est dans l'agenda.".into(), "agenda", Undo::Remove("events", agenda::create(db, e)?)),
         Op::EditEvent(id, e) => {
             let old = snapshot(db, "events", id)?;
             agenda::update(db, id, e)?;
-            (format!("« {} » est déplacé.", e.title), "agenda", Undo::Restore("events", old))
+            ("C'est déplacé.".into(), "agenda", Undo::Restore("events", old))
         }
         Op::DeleteEvent(id) => {
             let old = snapshot(db, "events", id)?;
             agenda::delete(db, id)?;
-            ("Événement supprimé.".into(), "agenda", Undo::Restore("events", old))
+            ("C'est supprimé.".into(), "agenda", Undo::Restore("events", old))
         }
         Op::Budget(c, cents) => {
             let old = budget(db, c)?.unwrap_or(0);
             finance::set_budget(db, c, *cents)?;
-            (if *cents > 0 { format!("Budget « {} » fixé à {}.", category_name(c), money(*cents, &finance::currency(db))) } else { format!("Budget « {} » supprimé.", category_name(c)) }, "finance", Undo::Budget(c.clone(), old))
+            ((if *cents > 0 { "C'est fait." } else { "C'est supprimé." }).into(), "finance", Undo::Budget(c.clone(), old))
         }
         _ => return Ok(None),
     }))
@@ -543,12 +616,12 @@ pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
     Ok(match op {
         Op::Setting { area, key, value } => {
             let old = set_setting(app, area, key, value.clone())?;
-            ("C'est réglé.".into(), Some(Undo::Setting { area, key, value: old }))
+            ("C'est fait.".into(), Some(Undo::Setting { area, key, value: old }))
         }
         Op::Media(m) => {
             let state = media::current(app);
             if !matches!(m, MediaAsk::Volume(_) | MediaAsk::Louder(_)) && !state.active {
-                return Ok(("Rien n'est en lecture pour l'instant.".into(), None));
+                return Ok(("Rien ne joue en ce moment.".into(), None));
             }
             let now = (state.volume.unwrap_or(0.5) * 100.0).round() as i64;
             let target = match m {
@@ -563,8 +636,8 @@ pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
             let (cmd, text) = match m {
                 MediaAsk::Play => (media::MediaCommand::Play, "C'est reparti."),
                 MediaAsk::Pause => (media::MediaCommand::Pause, "En pause."),
-                MediaAsk::Next => (media::MediaCommand::Next, "Morceau suivant."),
-                _ => (media::MediaCommand::Previous, "Morceau précédent."),
+                MediaAsk::Next => (media::MediaCommand::Next, "Suivante."),
+                _ => (media::MediaCommand::Previous, "On revient en arrière."),
             };
             media::send(app, cmd)?;
             (text.into(), None)
@@ -579,8 +652,8 @@ pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
             (format!("J'ouvre {}.", e.name), None)
         }
         Op::Browse(p) => {
-            let browser = launcher::browse(app, &p.url)?.map(|b| format!(" dans {b}")).unwrap_or_default();
-            (if p.search { format!("Voici les résultats pour « {} »{browser}.", p.label) } else { format!("J'ouvre {}{browser}.", p.label) }, None)
+            launcher::browse(app, &p.url)?;
+            (if p.search { "Voilà ce que je trouve.".into() } else { format!("J'ouvre {}.", p.label) }, None)
         }
         _ => return Err(AppError::msg("Action inconnue")),
     })
@@ -631,11 +704,14 @@ mod tests {
         let (db, dir) = temp_db();
         let before = dump(&db, "transactions");
         let p = only(ask(&db, "Ajoute une dépense de 25 euros au restaurant hier"));
-        assert_eq!((get(&p, "Montant").as_str(), get(&p, "Catégorie").as_str(), get(&p, "Date").as_str()), ("25,00\u{a0}€", "Restaurants", "lundi 21 décembre 2026"));
+        assert_eq!((get(&p, "Montant").as_str(), get(&p, "Catégorie").as_str(), get(&p, "Date").as_str()), ("25\u{a0}€", "Restaurants", "lundi 21 décembre"));
         assert!(!p.now && !p.card.danger, "à valider avant d'écrire");
+        // La phrase lue contient tout ce qu'il faut pour répondre « oui ».
+        assert_eq!(ask(&db, "Ajoute une dépense de 25 euros au restaurant hier").say, "25\u{a0}€ en restaurants, hier. Je note ?");
+        assert_eq!(ask(&db, "Ajoute 12 euros de parking").say, "12\u{a0}€ pour Parking, aujourd'hui. Je note ?");
         assert_eq!(dump(&db, "transactions"), before, "rien n'est écrit avant la validation");
         let (text, _, undo) = write(&db, &p.op).unwrap().unwrap();
-        assert_eq!(text, "Dépense de 25,00\u{a0}€ ajoutée.");
+        assert_eq!(text, "C'est noté.");
         assert_eq!(dump(&db, "transactions").len(), 1);
         // Saisie une seconde fois : signalé.
         assert!(get(&only(ask(&db, "Ajoute une dépense de 25 euros chez Lidl hier")), "Attention").contains("identique"));
@@ -665,10 +741,11 @@ mod tests {
         revert(&db, &undo).unwrap();
         assert_eq!(dump(&db, "transactions"), before);
         assert_eq!(get(&only(ask(&db, "supprime ma dernière dépense")), "Libellé"), "SUSHI SHOP PARIS");
-        assert!(ask(&db, "supprime la dépense cinéma").say.contains("aucune opération « cinéma »"));
+        assert!(ask(&db, "supprime la dépense cinéma").say.contains("rien pour « cinéma »"));
         assert!(ask(&db, "supprime une transaction").plans.is_empty());
         let e = only(ask(&db, "change la dépense Train à 80 euros"));
-        assert_eq!(get(&e, "Montant"), "99,00\u{a0}€ → 80,00\u{a0}€");
+        assert_eq!(get(&e, "Montant"), "99\u{a0}€ → 80\u{a0}€");
+        assert_eq!(e.said, "Train passe de 99\u{a0}€ à 80\u{a0}€.");
         let (_, _, undo) = write(&db, &e.op).unwrap().unwrap();
         revert(&db, &undo).unwrap();
         assert_eq!(dump(&db, "transactions"), before);
@@ -680,12 +757,14 @@ mod tests {
     fn manages_the_agenda() {
         let (db, dir) = temp_db();
         let p = only(ask(&db, "Ajoute un rendez-vous chez le dentiste demain à 15h"));
-        assert_eq!(get(&p, "Quand"), "mercredi 23 décembre 2026, 15:00 à 16:00");
+        assert_eq!(get(&p, "Quand"), "mercredi 23 décembre, 15:00 à 16:00");
+        assert!(p.said.ends_with("demain à 15 h."), "{}", p.said);
         write(&db, &p.op).unwrap();
         assert!(get(&only(ask(&db, "ajoute sport demain à 15h30")), "Attention").contains("dentiste"));
         let before = dump(&db, "events");
         let m = only(ask(&db, "décale le dentiste à vendredi 16h"));
-        assert_eq!(get(&m, "Après"), "vendredi 25 décembre 2026, 16:00 à 17:00");
+        assert!(get(&m, "Quand").ends_with("→ vendredi 25 décembre, 16:00 à 17:00"));
+        assert!(m.said.ends_with("passe à vendredi à 16 h."), "{}", m.said);
         let (_, _, undo) = write(&db, &m.op).unwrap().unwrap();
         assert_ne!(dump(&db, "events"), before);
         revert(&db, &undo).unwrap();
@@ -711,7 +790,7 @@ mod tests {
     fn manages_budgets_and_settings() {
         let (db, dir) = temp_db();
         let p = only(ask(&db, "mets le budget restaurants à 150 euros"));
-        assert_eq!((get(&p, "Avant").as_str(), get(&p, "Après").as_str()), ("aucun", "150,00\u{a0}€"));
+        assert_eq!(get(&p, "Montant"), "aucun → 150\u{a0}€");
         let (_, _, undo) = write(&db, &p.op).unwrap().unwrap();
         assert!(ask(&db, "mets le budget restaurants à 150 euros").say.contains("déjà"));
         assert!(only(ask(&db, "supprime le budget restaurants")).card.danger);

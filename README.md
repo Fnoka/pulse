@@ -84,6 +84,7 @@ Top 5 par processeur, mémoire ou carte graphique, regroupé par application (me
 ### Jarvis (assistant)
 **Alt + J** ouvre une barre au-dessus des autres fenêtres, même quand Pulse est caché.
 - **Principe** : Pulse calcule, l'IA rédige. L'IA locale ([Ollama](https://ollama.com), `qwen3:8b` conseillé pour 8 Go de mémoire vidéo) choisit une consultation, reçoit des chiffres déjà mis en forme, puis chaque nombre de sa réponse est comparé aux données. En cas d'écart répété, Pulse répond lui-même.
+- **Façon de parler** : une phrase, deux au plus (trois pour un résumé), dans des mots de tous les jours et en vouvoyant. Le reste est derrière « Détails ». Pulse raccourcit et corrige lui-même le tutoiement ; un essai avec une vraie IA est prévu (`PULSE_TEST_OLLAMA=qwen3:8b cargo test speaks_naturally -- --nocapture`).
 - **Sans IA** (partie en cours, Ollama fermé) : les questions courantes sont comprises par des règles simples.
 - **Pendant une partie** : le modèle est déchargé de la carte graphique. Les notes de mise à jour officielles viennent de l'interface publique de Steam ; seul le nom du jeu est envoyé.
 - **Rien n'est conservé** : la conversation reste en mémoire et s'efface après 10 minutes.

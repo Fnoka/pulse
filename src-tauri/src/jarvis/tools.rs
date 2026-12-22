@@ -2,7 +2,7 @@
 //!
 //! Chaque fonction déclare son accès, et seules les lectures sont exécutées ici. Ce qui modifie
 //! quelque chose passe par `command` et `actions`, après validation par l'utilisateur.
-use super::facts::{change, date, duration, gigabytes, money, money_diff, number, plural, Block};
+use super::facts::{change, date, duration, gigabytes, money, money_diff, near, hour, number, plural, Block};
 use super::intent::{self, Call, Period};
 use super::{brief, steam};
 use crate::{
@@ -43,7 +43,7 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "resume",
         access: Access::Read,
-        step: "Je fais le tour de vos données",
+        step: "Je regarde ça",
         description: "Résumé général : ventes, finances, PC, parties, agenda, changements et points d'attention. À utiliser pour « l'actu de mes stats » ou « quoi de neuf ».",
         params: &[],
     },
@@ -138,7 +138,7 @@ pub async fn run(app: &AppHandle, call: &Call) -> AppResult<Block> {
         "resume" => brief::block(app).await,
         "finances" => finances(&app.state::<Db>(), &period("ce_mois")?, arg("sujet"), arg("categorie"), arg("recherche")),
         "ventes" => sales(app, arg("periode").as_deref().unwrap_or("ce_mois"), &period("ce_mois")?).await,
-        "etat_pc" => Ok(system::latest(app).map(|s| computer(&s)).unwrap_or_else(|| Block::missing("PC", "Les capteurs du PC n'ont pas encore répondu."))),
+        "etat_pc" => Ok(system::latest(app).map(|s| computer(&s)).unwrap_or_else(|| Block::missing("PC", "Je n'ai pas encore les mesures du PC."))),
         "applications" => {
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || applications(&apps::report(&app))).await.map_err(|e| AppError::msg(e.to_string()))
@@ -172,7 +172,7 @@ pub fn last_transaction(db: &Db) -> AppResult<Option<NaiveDate>> {
     Ok(d.and_then(|d| d.parse().ok()))
 }
 
-const NO_SAVINGS: &str = "Votre épargne n'est pas renseignée dans Pulse : indiquez son montant dans Finances, « Soldes de départ », et je la suivrai.";
+const NO_SAVINGS: &str = "Je ne connais pas votre épargne. Ajoutez-la dans Finances, « Soldes de départ ».";
 
 /// Soldes : ils ne dépendent pas de la période, et existent même sans opération.
 fn accounts(db: &Db, p: &Period, savings: bool) -> AppResult<Block> {
@@ -180,16 +180,18 @@ fn accounts(db: &Db, p: &Period, savings: bool) -> AppResult<Block> {
     let cur = currency.as_str();
     let (balance, total_savings, last) = (finance::balance(db)?, finance::savings(db)?, last_transaction(db)?);
     let mut b = Block::new("Comptes, aujourd'hui");
-    let as_of = last.map(|d| format!(" La dernière opération enregistrée date du {}.", date(d))).unwrap_or_default();
+    // Des données fraîches vont de soi ; des données anciennes méritent d'être signalées.
+    let today = Local::now().date_naive();
+    let as_of = last.filter(|d| (today - *d).num_days() >= 7).map(|d| format!(" Enfin, d'après ce qui est noté jusqu'au {}.", date(d))).unwrap_or_default();
     b.headline = match (savings, total_savings) {
         (true, Some(s)) => {
             let (put, _) = total(db, "saving", p.from, p.to, None, None)?;
             b.line(format!("Mis de côté {}", p.label), money(put, cur));
-            let more = if put > 0 { format!(", dont {} mis de côté {}", money(put, cur), p.label) } else { format!(". Rien n'a été mis de côté {}", p.label) };
-            format!("Votre épargne s'élève à {}{more}.", money(s, cur))
+            let more = if put > 0 { format!(", dont {} mis de côté {}", money(put, cur), p.label) } else { String::new() };
+            format!("Vous avez {} d'épargne{more}.", money(s, cur))
         }
         (true, None) => NO_SAVINGS.into(),
-        (false, _) => format!("Vous avez {} sur votre compte, d'après Pulse.{as_of}", money(balance, cur)),
+        (false, _) => format!("Il y a {} sur le compte.{as_of}", money(balance, cur)),
     };
     b.line("Épargne totale", total_savings.map(|s| money(s, cur)).unwrap_or_else(|| "non renseignée".into()));
     b.line("Solde du compte", money(balance, cur));
@@ -211,7 +213,7 @@ fn finances(db: &Db, p: &Period, topic: Option<String>, category: Option<String>
     }
     let title = format!("Finances, {}", p.label);
     let Some(last) = last_transaction(db)? else {
-        return Ok(Block::missing(title, "Aucune opération n'est enregistrée dans Pulse : je ne peux donc rien vous dire sur vos dépenses."));
+        return Ok(Block::missing(title, "Rien n'est encore noté dans vos finances."));
     };
     let currency = finance::currency(db);
     let cur = currency.as_str();
@@ -224,15 +226,20 @@ fn finances(db: &Db, p: &Period, topic: Option<String>, category: Option<String>
         let (id, name) = known.map(|(i, l)| (Some(i), l.to_string())).unwrap_or((None, String::new()));
         let (sum, n) = total(db, "expense", p.from, p.to, id, search.as_deref())?;
         let what = match &search {
-            Some(s) => format!("« {s} »"),
-            None => format!("« {name} »"),
+            Some(s) => format!("pour « {s} »"),
+            None => match id {
+                Some("especes") => "en retraits d'espèces".into(),
+                Some("banque") => "en frais bancaires".into(),
+                Some("autres") => "dans « Autres »".into(),
+                _ => format!("en {}", name.to_lowercase()),
+            },
         };
         let (all, _) = total(db, "expense", p.from, p.to, None, None)?;
         b.headline = if n == 0 {
             // Un filtre vide ne veut pas dire « rien dépensé » : on donne le total avec.
-            format!("Aucune dépense {what} {} dans les données de Pulse ; toutes catégories confondues, vous avez dépensé {}.", p.label, money(all, cur))
+            format!("Rien {what} {}, mais {} de dépenses en tout.", p.label, money(all, cur))
         } else {
-            format!("Vous avez dépensé {} pour {what} {}, en {}.", money(sum, cur), p.label, plural(n, "opération", "opérations"))
+            format!("Vous avez dépensé {} {what} {}.", money(sum, cur), p.label)
         };
         b.line("Dépensé", money(sum, cur));
         b.line("Opérations", n.to_string());
@@ -249,7 +256,7 @@ fn finances(db: &Db, p: &Period, topic: Option<String>, category: Option<String>
                 b.line("Budget du mois", money(limit, cur));
                 b.line("Reste à dépenser", money(limit - sum, cur));
                 if sum > limit {
-                    b.alerts.push(format!("Le budget {name} est dépassé de {}.", money(sum - limit, cur)));
+                    b.alerts.push(format!("Le budget est dépassé de {}.", money(sum - limit, cur)));
                 }
             }
         }
@@ -274,7 +281,7 @@ fn finances(db: &Db, p: &Period, topic: Option<String>, category: Option<String>
         }
         if count == 0 {
             // Zéro euro et « rien d'importé » ne veulent pas dire la même chose.
-            b.headline = format!("Aucune opération n'est enregistrée {} dans Pulse ; la dernière date du {}.", p.label, date(last));
+            b.headline = format!("Rien de noté {}. La dernière opération, c'était {}.", p.label, near(last, Local::now().date_naive()));
             return Ok(b);
         }
         let mut parts = vec![];
@@ -282,7 +289,7 @@ fn finances(db: &Db, p: &Period, topic: Option<String>, category: Option<String>
             let (sum, _) = total(db, kind, p.from, p.to, None, None)?;
             b.line(label, money(sum, cur));
             if kind != "saving" {
-                parts.push(format!("{} de {}", money(sum, cur), label.to_lowercase()));
+                parts.push(sum);
             }
             if let Some((from, to, prev)) = &p.prev {
                 let (before, _) = total(db, kind, *from, *to, None, None)?;
@@ -291,10 +298,14 @@ fn finances(db: &Db, p: &Period, topic: Option<String>, category: Option<String>
                 }
             }
         }
-        b.headline = format!("{} : {}.", capital(&p.label), parts.join(" et "));
+        b.headline = match parts.as_slice() {
+            [spent, 0] => format!("Vous avez dépensé {} {}.", money(*spent, cur), p.label),
+            [spent, income] => format!("Vous avez dépensé {} {}, et reçu {}.", money(*spent, cur), p.label, money(*income, cur)),
+            _ => String::new(),
+        };
         if topic == "revenus" {
             let (now, n) = total(db, "income", p.from, p.to, None, None)?;
-            b.headline = if n == 0 { format!("Aucun revenu enregistré {} dans Pulse.", p.label) } else { format!("Vous avez reçu {} {}, en {}.", money(now, cur), p.label, plural(n, "opération", "opérations")) };
+            b.headline = if n == 0 { format!("Aucun revenu {}.", p.label) } else { format!("Vous avez reçu {} {}.", money(now, cur), p.label) };
         } else if topic == "budgets" {
             // Les budgets sont mensuels : toujours sur le mois en cours.
             let month = intent::period("ce_mois", Local::now().date_naive()).unwrap_or_else(|| p.clone());
@@ -303,10 +314,14 @@ fn finances(db: &Db, p: &Period, topic: Option<String>, category: Option<String>
                 let (spent, _) = total(db, "expense", month.from, month.to, Some(&cat), None)?;
                 let name = intent::category(&cat).map(|c| c.1.to_string()).unwrap_or_else(|| capital(&cat));
                 let left = limit - spent;
-                said.push(if left >= 0 { format!("{name}, il reste {}", money(left, cur)) } else { format!("{name}, dépassé de {}", money(-left, cur)) });
+                said.push((left, limit, if left >= 0 { format!("il reste {} en {}", money(left, cur), name.to_lowercase()) } else { format!("{} est dépassé de {}", name.to_lowercase(), money(-left, cur)) }));
                 b.line(format!("Budget « {name} »"), format!("{} dépensés sur {}", money(spent, cur), money(limit, cur)));
             }
-            b.headline = if said.is_empty() { "Aucun budget n'est défini dans Pulse.".into() } else { format!("Budgets du mois : {}.", said.join(" ; ")) };
+            // Les plus serrés d'abord ; au-delà de trois, le reste est dans les détails.
+            said.sort_by(|a, b| (a.0 as f64 / a.1.max(1) as f64).total_cmp(&(b.0 as f64 / b.1.max(1) as f64)));
+            let fine = said.len() > 3 && said[2].0 >= 0;
+            let list: Vec<String> = said.iter().take(3).map(|x| x.2.clone()).collect();
+            b.headline = if list.is_empty() { "Vous n'avez pas encore de budget.".into() } else { format!("{}{}.", capital(&list.join(", ")), if fine { ", et le reste va bien" } else { "" }) };
         }
         for (cat, cents) in top_categories(db, p.from, p.to, 5)? {
             let name = intent::CATEGORIES.iter().find(|(id, ..)| *id == cat).map(|(_, l, _)| l.to_string()).unwrap_or(cat);
@@ -373,11 +388,11 @@ pub fn shopify_connected(app: &AppHandle) -> bool {
 async fn sales(app: &AppHandle, key: &str, p: &Period) -> AppResult<Block> {
     let title = format!("Ventes, {}", p.label);
     if !shopify_connected(app) {
-        return Ok(Block::missing(title, "Votre boutique Shopify n'est pas connectée à Pulse : je n'ai donc aucun chiffre de vente."));
+        return Ok(Block::missing(title, "Votre boutique n'est pas reliée à Pulse, je n'ai pas les ventes."));
     }
     Ok(match shopify_report(app, key, p).await {
         Ok(r) => sales_block(&r, title, &p.label),
-        Err(e) => Block::missing(title, format!("Impossible de lire vos ventes : {e}.")),
+        Err(e) => Block::missing(title, format!("Je n'arrive pas à lire vos ventes : {e}.")),
     })
 }
 
@@ -388,10 +403,10 @@ fn sales_block(r: &Value, title: String, label: &str) -> Block {
     let kpi = |k: &str| (r["kpis"][k]["value"].as_f64(), r["kpis"][k]["prev"].as_f64());
     let (Some(revenue), Some(orders)) = (kpi("revenue").0, kpi("orders").0) else {
         let why = r["errors"].as_object().and_then(|e| e.values().find_map(|v| v.as_str())).unwrap_or("aucune donnée renvoyée");
-        b.headline = format!("Shopify n'a pas donné les chiffres de vente ({why}).");
+        b.headline = format!("Shopify ne me donne pas les ventes ({why}).");
         return b;
     };
-    b.headline = format!("{} de chiffre d'affaires {label}, en {}.", cents(revenue), plural(orders as usize, "commande", "commandes"));
+    b.headline = if orders < 1.0 { format!("Aucune vente {label}.") } else { format!("{} de ventes {label}, pour {}.", cents(revenue), plural(orders as usize, "commande", "commandes")) };
     let rows: [(&str, &str, u8); 7] = [
         ("revenue", "Chiffre d'affaires", 0),
         ("orders", "Commandes", 1),
@@ -454,10 +469,10 @@ pub fn computer(s: &system::Snapshot) -> Block {
         }
     }
     b.line("Allumé depuis", duration(s.uptime_secs as i64));
-    b.headline = format!("Votre PC va bien : {}.", parts.join(", "));
-    if !b.alerts.is_empty() {
-        b.headline = format!("Votre PC demande un peu d'attention : {}.", parts.join(", "));
-    }
+    b.headline = match b.alerts.first() {
+        None => format!("Tout va bien : {}.", parts.join(", ")),
+        Some(a) => a.clone(),
+    };
     b
 }
 
@@ -471,9 +486,10 @@ fn applications(r: &apps::AppsReport) -> Block {
         b.line(format!("Mémoire, {}", a.name), gigabytes(a.memory));
     }
     b.headline = match (first(&r.cpu), first(&r.memory)) {
-        (Some(c), Some(m)) => format!("{c} utilise le plus le processeur, {m} le plus de mémoire."),
-        (None, Some(m)) => format!("Le processeur est au calme ; {m} utilise le plus de mémoire."),
-        _ => "Je n'ai pas pu lire les applications ouvertes.".into(),
+        (Some(c), Some(m)) if c == m => format!("C'est {c} qui tire le plus sur le PC."),
+        (Some(c), Some(m)) => format!("{c} prend le plus de processeur, et {m} le plus de mémoire."),
+        (None, Some(m)) => format!("C'est calme. {m} prend le plus de mémoire."),
+        _ => "Je n'arrive pas à voir les applications ouvertes.".into(),
     };
     b
 }
@@ -493,11 +509,11 @@ fn played(db: &Db, p: &Period, game: Option<String>) -> AppResult<Block> {
         list.retain(|s| finance::norm(&s.name).contains(&g));
     }
     let Some(last) = list.first().cloned() else {
-        b.headline = format!("Aucune partie{} enregistrée {}.", game.map(|g| format!(" de « {g} »")).unwrap_or_default(), p.label);
+        b.headline = format!("Pas de partie{} {}.", game.map(|g| format!(" de {g}")).unwrap_or_default(), p.label);
         return Ok(b);
     };
     let sum: i64 = list.iter().map(|s| s.duration_secs).sum();
-    b.headline = format!("Vous avez joué {} {}, en {}.", duration(sum), p.label, plural(list.len(), "partie", "parties"));
+    b.headline = format!("Vous avez joué {} {}.", duration(sum), p.label);
     b.line("Temps de jeu", duration(sum));
     b.line("Parties", list.len().to_string());
     let mut by: Vec<(String, i64)> = vec![];
@@ -526,6 +542,13 @@ pub fn event_time(e: &agenda::Event) -> String {
     if e.all_day { format!("{}, toute la journée", date(t.date())) } else { format!("{} à {}", date(t.date()), t.format("%H:%M")) }
 }
 
+/// La même chose, comme on le dirait : « demain à 15 h ».
+pub fn event_soon(e: &agenda::Event) -> String {
+    let Ok(t) = NaiveDateTime::parse_from_str(&e.start, "%Y-%m-%dT%H:%M") else { return e.start.clone() };
+    let day = near(t.date(), Local::now().date_naive());
+    if e.all_day { format!("{day}, toute la journée") } else { format!("{day} à {}", hour(t.time())) }
+}
+
 pub fn events(db: &Db, from: &str, to: &str) -> AppResult<Vec<agenda::Event>> {
     agenda::between(db, from, to)
 }
@@ -537,8 +560,9 @@ fn calendar(db: &Db, p: &Period) -> AppResult<Block> {
     let from = if p.from == Local::now().date_naive() { now } else { format!("{}T00:00", iso(p.from)) };
     let list = events(db, &from, &format!("{}T00:00", iso(p.to + chrono::Duration::days(1))))?;
     b.headline = match list.first() {
-        None => format!("Rien de prévu {} dans votre agenda.", p.label),
-        Some(e) => format!("{} {}. En premier : {}, le {}.", capital(&plural(list.len(), "événement", "événements")), p.label, e.title, event_time(e)),
+        None => format!("Rien de prévu {}.", p.label),
+        Some(e) if list.len() == 1 => format!("{}, {}.", capital(&e.title), event_soon(e)),
+        Some(e) => format!("Vous avez {} choses {}, d'abord {}, {}.", list.len(), p.label, e.title, event_soon(e)),
     };
     for e in list.iter().take(8) {
         b.line(event_time(e), e.title.clone());
@@ -565,6 +589,44 @@ pub mod tests {
             )
             .unwrap();
     }
+    /// Données plausibles pour l'essai avec une vraie IA.
+    pub fn sample(db: &Db) {
+        let today = Local::now().date_naive();
+        let first = chrono::Datelike::with_day(&today, 1).unwrap();
+        crate::settings::set_raw(db, "finance.opening", &json!({ "balanceCents": 320_000, "savingsCents": 850_000, "currency": "EUR" })).unwrap();
+        for (d, c, n, v) in [(first, "logement", "Loyer", 78_000), (first, "abonnements", "Netflix", 1_399), (today, "restaurants", "Sushi Shop", 3_200), (first, "restaurants", "Chez Léon", 4_250), (today, "transport", "Essence", 6_210), (first, "loisirs", "Steam", 5_999)] {
+            spend(db, &iso(d), c, n, v);
+        }
+        db.0.lock().execute_batch("INSERT INTO budgets VALUES('restaurants', 6000); INSERT INTO budgets VALUES('loisirs', 8000); INSERT INTO budgets VALUES('transport', 12000);").unwrap();
+        for (n, day, h) in [("Dentiste", 1, 15), ("Dîner avec Sam", 1, 20), ("Contrôle technique", 3, 9)] {
+            let d = iso(today + chrono::Duration::days(day));
+            let e = agenda::EventInput { title: n.into(), description: String::new(), category: "autre".into(), start: format!("{d}T{h:02}:00"), end: format!("{d}T{:02}:00", h + 1), all_day: false, reminder_minutes: None };
+            agenda::create(db, &e).unwrap();
+        }
+    }
+    /// Consultations qui ne demandent pas l'application complète.
+    pub fn offline(db: &Db, c: &Call) -> AppResult<Block> {
+        let text = |k: &str| c.args[k].as_str().filter(|s| !s.is_empty()).map(String::from);
+        let p = intent::period(&text("periode").unwrap_or_else(|| "ce_mois".into()), Local::now().date_naive()).unwrap_or_else(|| intent::period("ce_mois", Local::now().date_naive()).unwrap());
+        match c.name.as_str() {
+            "finances" => finances(db, &p, text("sujet"), text("categorie"), text("recherche")),
+            "agenda" => calendar(db, &p),
+            "parties" => played(db, &p, None),
+            "etat_pc" if std::env::var("PULSE_TEST_LOAD").is_ok() => Ok(computer(&system::Snapshot {
+                cpu: system::CpuInfo { usage: 88.0, ..Default::default() },
+                memory: system::MemoryInfo { usage: 93.0, used: 30 << 30, total: 32 << 30, ..Default::default() },
+                gpus: vec![system::GpuInfo { name: "RTX 4060 Ti".into(), usage: Some(99.0), temperature_c: Some(78.0), ..Default::default() }],
+                ..Default::default()
+            })),
+            "etat_pc" => Ok(computer(&system::Snapshot {
+                cpu: system::CpuInfo { usage: 9.0, ..Default::default() },
+                memory: system::MemoryInfo { usage: 44.0, used: 14 << 30, total: 32 << 30, ..Default::default() },
+                gpus: vec![system::GpuInfo { name: "RTX 4060 Ti".into(), usage: Some(4.0), temperature_c: Some(41.0), ..Default::default() }],
+                ..Default::default()
+            })),
+            _ => Ok(Block::missing("Résultat", "Pas de données.")),
+        }
+    }
     fn get<'a>(b: &'a Block, label: &str) -> &'a str {
         &b.lines.iter().find(|l| l.label == label).unwrap_or_else(|| panic!("{label} absent de {b:?}")).value
     }
@@ -574,7 +636,7 @@ pub mod tests {
         let (db, dir) = temp_db();
         let today: NaiveDate = "2026-12-22".parse().unwrap();
         let month = intent::period("ce_mois", today).unwrap();
-        assert!(finances(&db, &month, None, Some("restaurants".into()), None).unwrap().headline.contains("Aucune opération n'est enregistrée"));
+        assert!(finances(&db, &month, None, Some("restaurants".into()), None).unwrap().headline.contains("Rien n'est encore noté"));
         spend(&db, "2026-12-03", "restaurants", "Chez Léon", 4250);
         spend(&db, "2026-12-20", "restaurants", "Sushi", 3200);
         spend(&db, "2026-12-20", "transport", "Amazon taxi", 9900);
@@ -582,19 +644,19 @@ pub mod tests {
         spend(&db, "2026-11-29", "restaurants", "Après la même date", 7000);
         db.0.lock().execute("INSERT INTO budgets(category, limit_cents) VALUES('restaurants', 6000)", []).unwrap();
         let b = finances(&db, &month, None, Some("restos".into()), None).unwrap();
-        assert_eq!(b.headline, "Vous avez dépensé 74,50\u{a0}€ pour « Restaurants » ce mois-ci, en 2 opérations.");
-        assert_eq!(get(&b, "Le mois dernier à la même date"), "50,00\u{a0}€");
+        assert_eq!(b.headline, "Vous avez dépensé 74,50\u{a0}€ en restaurants ce mois-ci.");
+        assert_eq!(get(&b, "Le mois dernier à la même date"), "50\u{a0}€");
         assert_eq!(get(&b, "Écart"), "+24,50\u{a0}€ (+49,0\u{a0}%)");
-        assert_eq!(get(&b, "20 décembre, Sushi"), "32,00\u{a0}€");
-        assert_eq!(b.alerts, ["Le budget Restaurants est dépassé de 14,50\u{a0}€."]);
+        assert_eq!(get(&b, "20 décembre, Sushi"), "32\u{a0}€");
+        assert_eq!(b.alerts, ["Le budget est dépassé de 14,50\u{a0}€."]);
         // Catégorie inconnue de Pulse : cherchée dans les libellés.
         let b = finances(&db, &month, None, Some("Amazon".into()), None).unwrap();
-        assert!(b.headline.contains("99,00\u{a0}€ pour « Amazon »"), "{}", b.headline);
-        assert!(finances(&db, &month, None, Some("sante".into()), None).unwrap().headline.starts_with("Aucune dépense « Santé »"));
+        assert!(b.headline.contains("99\u{a0}€ pour « Amazon »"), "{}", b.headline);
+        assert!(finances(&db, &month, None, Some("sante".into()), None).unwrap().headline.starts_with("Rien en santé ce mois-ci, mais 173,50"));
         let all = finances(&db, &month, None, None, None).unwrap();
         assert_eq!(get(&all, "Dépenses"), "173,50\u{a0}€");
         let empty = finances(&db, &intent::period("2026-06", today).unwrap(), None, None, None).unwrap();
-        assert_eq!(empty.headline, "Aucune opération n'est enregistrée en juin 2026 dans Pulse ; la dernière date du 20 décembre.");
+        assert!(empty.headline.starts_with("Rien de noté en juin 2026. La dernière opération, c'était "), "{}", empty.headline);
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -608,21 +670,21 @@ pub mod tests {
         // Rien de renseigné : on le dit, sans inventer « 0,00 € ».
         assert_eq!(ask("epargne").headline, NO_SAVINGS);
         crate::settings::set_raw(&db, "finance.opening", &json!({ "balanceCents": 10_000, "savingsCents": 150_000, "currency": "EUR" })).unwrap();
-        assert_eq!(ask("épargne").headline, "Votre épargne s'élève à 1\u{a0}500,00\u{a0}€. Rien n'a été mis de côté ce mois-ci.");
-        assert_eq!(ask("solde").headline, "Vous avez 100,00\u{a0}€ sur votre compte, d'après Pulse.");
+        assert_eq!(ask("épargne").headline, "Vous avez 1\u{a0}500\u{a0}€ d'épargne.");
+        assert_eq!(ask("solde").headline, "Il y a 100\u{a0}€ sur le compte.");
         let add = |kind: &str, cents: i64| {
             db.0.lock().execute("INSERT INTO transactions(id, kind, amount_cents, category, date, created_at) VALUES(?1, ?2, ?3, 'x', ?4, '')", params![uuid::Uuid::new_v4().to_string(), kind, cents, iso(today)]).unwrap();
         };
         add("saving", 2_500);
         add("income", 5_000);
         let b = ask("epargne");
-        assert!(b.headline.starts_with("Votre épargne s'élève à 1\u{a0}525,00\u{a0}€, dont 25,00\u{a0}€ mis de côté ce mois-ci"), "{}", b.headline);
-        assert_eq!((get(&b, "Solde du compte"), get(&b, "Compte et épargne")), ("125,00\u{a0}€", "1\u{a0}650,00\u{a0}€"));
-        assert_eq!(ask("revenus").headline, "Vous avez reçu 50,00\u{a0}€ ce mois-ci, en 1 opération.");
-        assert_eq!(ask("budgets").headline, "Aucun budget n'est défini dans Pulse.");
+        assert_eq!(b.headline, "Vous avez 1\u{a0}525\u{a0}€ d'épargne, dont 25\u{a0}€ mis de côté ce mois-ci.");
+        assert_eq!((get(&b, "Solde du compte"), get(&b, "Compte et épargne")), ("125\u{a0}€", "1\u{a0}650\u{a0}€"));
+        assert_eq!(ask("revenus").headline, "Vous avez reçu 50\u{a0}€ ce mois-ci.");
+        assert_eq!(ask("budgets").headline, "Vous n'avez pas encore de budget.");
         db.0.lock().execute_batch("INSERT INTO budgets VALUES('restaurants', 6000);").unwrap();
         spend(&db, &iso(today), "restaurants", "a", 7_000);
-        assert_eq!(ask("budgets").headline, "Budgets du mois : Restaurants, dépassé de 10,00\u{a0}€.");
+        assert_eq!(ask("budgets").headline, "Restaurants est dépassé de 10\u{a0}€.");
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -632,9 +694,9 @@ pub mod tests {
         let r = json!({ "currency": "EUR", "errors": {}, "topProducts": [{"title": "T-shirt", "revenue": 80.0, "quantity": 4}],
             "kpis": { "revenue": {"value": 240.5, "prev": 200.0}, "orders": {"value": 6.0, "prev": 5.0}, "refunds": {"value": -12.0, "prev": 0.0}, "conversionRate": {"value": 0.021, "prev": null} } });
         let b = sales_block(&r, "Ventes".into(), "ce mois-ci");
-        assert_eq!(b.headline, "240,50\u{a0}€ de chiffre d'affaires ce mois-ci, en 6 commandes.");
+        assert_eq!(b.headline, "240,50\u{a0}€ de ventes ce mois-ci, pour 6 commandes.");
         assert!(get(&b, "Chiffre d'affaires").contains("+20,3\u{a0}%"));
-        assert_eq!(get(&b, "Remboursements"), "12,00\u{a0}€ (période précédente : 0,00\u{a0}€)");
+        assert_eq!(get(&b, "Remboursements"), "12\u{a0}€ (période précédente : 0\u{a0}€)");
         assert_eq!(get(&b, "Taux de conversion"), "2,1\u{a0}%");
         let none = sales_block(&json!({"errors": {"sales": "accès refusé"}, "kpis": {}}), "Ventes".into(), "hier");
         assert!(none.headline.contains("accès refusé"));

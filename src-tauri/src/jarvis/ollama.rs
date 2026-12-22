@@ -77,7 +77,7 @@ impl Ollama {
     pub async fn chat(&self, model: &Model, messages: &[Value], tools: Option<&Value>) -> AppResult<Reply> {
         let mut body = json!({
             "model": model.name, "messages": messages, "stream": false, "keep_alive": KEEP_ALIVE,
-            "options": { "temperature": 0.2, "num_ctx": CONTEXT, "num_predict": 700 }
+            "options": { "temperature": 0.5, "num_ctx": CONTEXT, "num_predict": 300 }
         });
         if let Some(t) = tools {
             body["tools"] = t.clone();

@@ -51,8 +51,8 @@ function Data({ block }: { block: JarvisBlock }) {
 
 function Reply({ x, last, onClaude, onConfirm, onDrop, onUndo }: { x: Exchange; last: boolean; onClaude?: () => void; onConfirm: (id?: string) => void; onDrop: () => void; onUndo: () => void }) {
   const a = x.answer;
-  // Les notes d'un jeu et les réponses sans IA montrent leurs données d'emblée.
-  const [open, setOpen] = useState(() => !!a && last && a.blocks.some((b) => b.excerpt));
+  // Sans IA pour les résumer, les notes d'un jeu sont la réponse : elles s'affichent d'emblée.
+  const [open, setOpen] = useState(() => !!a && last && a.by === "pulse" && a.blocks.some((b) => b.excerpt));
   if (!a) return x.error ? <div className="jv-answer jv-error">{x.error}</div> : null;
   const useful = a.blocks.filter((b) => b.lines.length || b.excerpt || b.alerts.length);
   return (
@@ -85,12 +85,12 @@ function Reply({ x, last, onClaude, onConfirm, onDrop, onUndo }: { x: Exchange; 
           {useful.length > 0 && (
             <button className="jv-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
               <ChevronDown size={13} style={{ transform: open ? "rotate(180deg)" : undefined }} />
-              {open ? "Masquer les données" : "Voir les données utilisées"}
+              Détails
             </button>
           )}
           {onClaude && (
-            <button className={`btn sm ${a.suggest ? "primary" : "ghost"}`} onClick={onClaude}>
-              <Sparkles size={13} /> Demander à Claude
+            <button className={a.suggest ? "btn sm primary" : "jv-toggle"} onClick={onClaude} aria-label="Demander à Claude">
+              <Sparkles size={13} /> {a.suggest ? "Demander à Claude" : "Claude"}
             </button>
           )}
         </div>
@@ -116,12 +116,9 @@ function Meter({ level }: { level: number }) {
 
 /** Ce que Jarvis dit : sa réponse, et ce qu'il attend. Claude ne part jamais sans un clic. */
 function aloud(a: JarvisAnswer, claude: boolean) {
-  if (a.actions.length) {
-    // La fiche est lue, pour pouvoir répondre « oui » sans regarder l'écran.
-    const read = a.exclusive ? "" : a.actions.map((c) => `${c.title} : ${c.lines.map((l) => (l.label === "Attention" ? `attention, ${l.value}` : l.value)).join(", ")}.`).join(" ");
-    return `${a.text} ${read} ${a.exclusive || a.actions.some((c) => c.danger) ? "Cliquez pour confirmer." : "Je le fais ?"}`;
-  }
-  return a.suggest && claude && !a.text.includes("Claude") ? `${a.text} Je peux demander à Claude : il me faut alors votre clic.` : a.text;
+  // La phrase dit déjà tout ce qui va changer : on peut répondre « oui » sans regarder l'écran.
+  if (a.actions.length) return a.actions.some((c) => c.danger) && !a.exclusive ? `${a.text} Il me faut un clic.` : a.text;
+  return a.suggest && claude && !a.text.includes("Claude") ? `${a.text} Claude saura peut-être, d'un clic.` : a.text;
 }
 
 export function Bar() {
@@ -210,7 +207,7 @@ export function Bar() {
 
   const dropCards = () => {
     if (!cards) return;
-    settle(cards.id, "Très bien, je ne touche à rien.", null);
+    settle(cards.id, "D'accord, je ne touche à rien.", null);
     invoke("jarvis_action_drop").catch(() => {});
     input.current?.focus();
   };
@@ -222,7 +219,7 @@ export function Bar() {
       settle(x.id, r.text, r.undo);
       if (x.voice) say(r.text);
     } catch (e) {
-      settle(x.id, "Rien n'a été modifié.", null);
+      settle(x.id, "Je n'ai rien changé.", null);
       patch(x.id, { error: errorMessage(e) });
     }
     input.current?.focus();
@@ -265,7 +262,7 @@ export function Bar() {
       const r = await invoke<{ answer?: JarvisAnswer; draft?: ClaudeDraft } | null>("jarvis_claude_send", { id: x.draft.id, choices, web });
       if (r?.answer) patch(x.id, { answer: r.answer });
       else if (r?.draft) patch(x.id, { draft: r.draft });
-      if (x.voice && r) say(r.answer ? r.answer.text : "Claude a besoin d'une donnée de plus. J'attends votre accord à l'écran.");
+      if (x.voice && r) say(r.answer ? r.answer.text : "Claude veut une donnée de plus, regardez l'écran.");
     } catch (e) {
       patch(x.id, { error: errorMessage(e) });
     } finally {
@@ -302,7 +299,7 @@ export function Bar() {
       else if (spoken) say(aloud(answer, claude));
     } catch (e) {
       finish({ error: errorMessage(e) });
-      if (spoken) say("Je n'ai pas réussi à répondre. Le détail est à l'écran.");
+      if (spoken) say("Petit souci, regardez l'écran.");
     } finally {
       setStep(null);
       input.current?.focus();

@@ -3447,7 +3447,7 @@ dependencies = [
 
 [[package]]
 name = "pulse"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anthropic",
  "base64 0.22.1",

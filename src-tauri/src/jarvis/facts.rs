@@ -85,7 +85,8 @@ pub fn money(cents: i64, currency: &str) -> String {
         "GBP" => "£",
         c => c,
     };
-    format!("{}{NB}{symbol}", number(cents as f64 / 100.0, 2))
+    // « 25 € » plutôt que « 25,00 € », comme on le dirait.
+    format!("{}{NB}{symbol}", number(cents as f64 / 100.0, if cents % 100 == 0 { 0 } else { 2 }))
 }
 
 fn signed(text: String, positive: bool) -> String {
@@ -129,6 +130,56 @@ pub fn date(d: chrono::NaiveDate) -> String {
     format!("{} {}", d.day(), super::intent::MONTH_LABELS[d.month0() as usize])
 }
 
+/// Un jour comme on le dit : « demain », « vendredi », « le 12 janvier ».
+pub fn near(d: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    const DAYS: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+    let name = DAYS[d.weekday().num_days_from_monday() as usize];
+    let date = |d| date(d).replacen("1 ", if chrono::NaiveDate::day(&d) == 1 { "1er " } else { "1 " }, 1);
+    match (d - today).num_days() {
+        0 => "aujourd'hui".into(),
+        1 => "demain".into(),
+        -1 => "hier".into(),
+        2..=6 => name.into(),
+        -6..=-2 => format!("{name} dernier"),
+        _ if d.year() != today.year() => format!("le {} {}", date(d), d.year()),
+        _ => format!("le {}", date(d)),
+    }
+}
+
+/// Une heure comme on la dit : « 15 h », « 15 h 30 ».
+pub fn hour(t: chrono::NaiveTime) -> String {
+    use chrono::Timelike;
+    if t.minute() == 0 { format!("{} h", t.hour()) } else { format!("{} h {:02}", t.hour(), t.minute()) }
+}
+
+/// Garde les premières phrases : `max` au plus, et pas plus de 240 caractères au-delà de la première.
+pub fn brief(text: &str, max: usize) -> String {
+    // Une seule ligne, sans toucher aux espaces insécables des montants.
+    let flat = text.split([' ', '\n', '\r', '\t']).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let c: Vec<char> = flat.chars().collect();
+    let (mut kept, mut count) = (0, 0);
+    for i in 0..c.len() {
+        // Fin de phrase : un point suivi d'une majuscule, d'un guillemet ou d'un chiffre (« M. » exclu).
+        let end = i + 1 == c.len()
+            || (matches!(c[i], '.' | '!' | '?' | '…')
+                && c.get(i + 1) == Some(&' ')
+                && c.get(i + 2).map(|n| n.is_uppercase() || n.is_ascii_digit() || *n == '«').unwrap_or(false)
+                && !(c[i] == '.' && i >= 1 && c[i - 1].is_uppercase()));
+        if !end {
+            continue;
+        }
+        if count > 0 && i + 1 > 240 {
+            break;
+        }
+        (kept, count) = (i + 1, count + 1);
+        if count == max {
+            break;
+        }
+    }
+    c[..kept].iter().collect::<String>().trim().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,7 +191,25 @@ mod tests {
         assert_eq!(money_diff(2650, "EUR"), "+26,50\u{a0}€");
         assert_eq!(change(110.0, 100.0).as_deref(), Some("+10,0\u{a0}%"));
         assert_eq!(change(5.0, 0.0), None);
+        assert_eq!(money(2500, "EUR"), "25\u{a0}€");
         assert_eq!(number(-0.001, 2), "0,00");
         assert_eq!(duration(5040), "1 h 24");
+    }
+
+    #[test]
+    fn speaks_simply() {
+        let d = |s: &str| s.parse::<chrono::NaiveDate>().unwrap();
+        let today = d("2026-12-22");
+        for (day, said) in [("2026-12-22", "aujourd'hui"), ("2026-12-23", "demain"), ("2026-12-21", "hier"), ("2026-12-25", "vendredi"), ("2026-12-18", "vendredi dernier"), ("2026-12-01", "le 1er décembre"), ("2027-01-12", "le 12 janvier 2027")] {
+            assert_eq!(near(d(day), today), said);
+        }
+        assert_eq!((hour("15:00:00".parse().unwrap()), hour("09:05:00".parse().unwrap())), ("15 h".into(), "9 h 05".into()));
+        assert_eq!(brief("Tout va bien. Il dort.\nEt 3 de plus. Encore.", 2), "Tout va bien. Il dort.");
+        assert_eq!(brief("Vous avez 1\u{a0}240,50\u{a0}€. C'est mieux", 1), "Vous avez 1\u{a0}240,50\u{a0}€.");
+        assert_eq!(brief("Rendez-vous avec M. Petit à 15 h 30. Bonne chance !", 1), "Rendez-vous avec M. Petit à 15 h 30.");
+        assert_eq!(brief("Sans point final", 2), "Sans point final");
+        assert_eq!(brief("", 2), "");
+        // Une seconde phrase interminable est laissée de côté.
+        assert_eq!(brief(&format!("Oui. {}.", "Bla ".repeat(80)), 2), "Oui.");
     }
 }

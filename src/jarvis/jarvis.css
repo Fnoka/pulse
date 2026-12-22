@@ -187,6 +187,12 @@ body {
 .jv-actions .btn {
   margin-left: auto;
 }
+.jv-actions .jv-toggle {
+  color: var(--text-3);
+}
+.jv-actions .jv-toggle:hover {
+  color: var(--text);
+}
 
 /* Accord avant envoi à Claude */
 .jv-consent {
@@ -301,11 +307,11 @@ body {
 }
 .jv-card {
   display: flex;
-  align-items: flex-end;
-  gap: 14px;
-  padding: 12px 14px;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px 9px 14px;
   border: 1px solid rgba(var(--accent-rgb), 0.4);
-  border-radius: 16px;
+  border-radius: 14px;
   background: rgba(var(--accent-rgb), 0.06);
   font-size: 0.84rem;
 }
@@ -313,44 +319,25 @@ body {
   border-color: color-mix(in srgb, var(--neg) 40%, transparent);
   background: color-mix(in srgb, var(--neg) 6%, transparent);
 }
+/* Une ligne : les éléments sont séparés par un point médian. */
 .jv-card-body {
   flex: 1;
   min-width: 0;
+  line-height: 1.45;
+}
+.jv-card-body > span + span::before {
+  content: " · ";
+  color: var(--text-3);
+}
+.jv-card-body .warn {
+  color: var(--warn);
 }
 .jv-card .btn {
   flex-shrink: 0;
 }
-.jv-card-title {
-  margin-bottom: 5px;
-  font-weight: 620;
-}
-.jv-card dl {
-  margin: 0;
-}
-.jv-card dl > div {
-  display: flex;
-  gap: 10px;
-  padding: 2px 0;
-}
-.jv-card dt {
-  flex-shrink: 0;
-  width: 84px;
-  color: var(--text-3);
-}
-.jv-card dd {
-  margin: 0;
-  font-weight: 540;
-}
-.jv-card .warn dt,
-.jv-card .warn dd {
-  color: var(--warn);
-}
 .jv-cards-foot {
   display: flex;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
-}
-.jv-cards-foot > span {
-  flex: 1;
-  font-size: 0.76rem;
 }
