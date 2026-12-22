@@ -1,0 +1,40 @@
+name: Diagnostic
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/diagnostic.yml"]
+permissions:
+  contents: read
+jobs:
+  installee:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: voix
+          key: voix-parakeet-v3-supertonic-3
+      - name: Installer la 1.0.0 publiée et la piloter
+        shell: pwsh
+        run: |
+          $dumps = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps"
+          New-Item $dumps -Force | Out-Null
+          Set-ItemProperty $dumps DumpType 1 -Type DWord
+          Invoke-WebRequest https://github.com/hidzaoihgfr/pulse/releases/download/v1.0.0/Pulse_1.0.0_x64-setup.exe -OutFile setup.exe
+          Start-Process .\setup.exe -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter pulse.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          echo "installée : $exe"
+          $voix = "$env:LOCALAPPDATA\app.pulse.dashboard\voix"
+          New-Item -ItemType Directory -Force $voix | Out-Null
+          if (Test-Path voix) { Copy-Item voix\* $voix -Recurse }
+          npm install --no-save --prefix .github/essai playwright-core 2>&1 | Select-Object -Last 1
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
+          $env:RUST_BACKTRACE = "1"
+          Start-Process $exe -RedirectStandardError err.txt -RedirectStandardOutput out.txt
+          node .github/essai/pilote.mjs
+          $code = $LASTEXITCODE
+          echo "--- sortie d'erreur"; Get-Content err.txt -Tail 40
+          echo "--- journal de Windows"
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error','Windows Error Reporting'} -MaxEvents 6 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'pulse' } | ForEach-Object { $_.Message }
+          exit $code
