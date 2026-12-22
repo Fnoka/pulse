@@ -134,6 +134,15 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "settings_get": return (mem[a.key] ?? null) as T;
     case "settings_set": mem[a.key] = a.value; return null as T;
     case "system_snapshot": return snapshot() as T;
+    case "voice_status": return {
+      config: (mem.voice ??= { enabled: true, mic: "", reply: true, voice: 6, speed: 1, volume: 0.9, duck: true, online: false, onlineVoice: "" }),
+      installed: !new URLSearchParams(location.search).has("sansvoix"), installing: false, bytes: 617026209, mics: [{ id: "a", name: "Micro (USB)" }], onlineKey: !!mem.voiceKey,
+    } as T;
+    case "voice_configure": mem.voice = a.value; return null as T;
+    case "voice_test_mic": await new Promise((r) => setTimeout(r, 1200)); return "Jarvis, donne-moi l'actu de mes stats." as T;
+    case "voice_online_key": mem.voiceKey = a.key; return null as T;
+    case "voice_online_voices": return [{ id: "x1", name: "Voix d'exemple" }] as T;
+    case "voice_take": { const q = (window as any).__heard ?? null; (window as any).__heard = null; return q as T; }
     case "jarvis_context": return { game: new URLSearchParams(location.search).has("jeu") ? "Marvel Rivals" : null, claude: true } as T;
     case "jarvis_status": return {
       config: (mem.jarvis ??= { enabled: true, shortcut: "Alt+J", model: "" }), shortcutError: null, version: "0.9.2",
@@ -212,5 +221,11 @@ export async function previewListen<T>(event: string, handler: (p: T) => void) {
     const id = window.setInterval(() => handler(snapshot() as T), 1000);
     return () => window.clearInterval(id);
   }
-  return () => {};
+  // Essais : window.__emit(nom, données) imite un événement du backend.
+  const all = ((window as any).__listeners ??= {}) as Record<string, ((p: unknown) => void)[]>;
+  (all[event] ??= []).push(handler as (p: unknown) => void);
+  (window as any).__emit = (e: string, p: unknown) => (all[e] ?? []).forEach((f) => f(p));
+  return () => {
+    all[event] = (all[event] ?? []).filter((f) => f !== handler);
+  };
 }

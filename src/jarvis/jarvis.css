@@ -271,3 +271,22 @@ body {
   font-size: 0.75rem;
   line-height: 1.4;
 }
+
+/* Voix */
+.jv-meter {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+}
+.jv-meter i {
+  width: 4px;
+  border-radius: 4px;
+  background: var(--accent);
+  transition: height 90ms linear;
+}
+.jv-heard {
+  padding: 0 20px 14px;
+  font-size: 0.82rem;
+  color: var(--warn);
+}

@@ -283,3 +283,46 @@ mod tests {
         assert!(Sound { samples: vec![], rate: 24_000 }.is_silent());
     }
 }
+
+#[cfg(test)]
+mod device {
+    use super::*;
+
+    /// Lecture réelle sur une sortie audio : PULSE_TEST_AUDIO=1.
+    #[test]
+    fn plays_in_real_time() {
+        if std::env::var("PULSE_TEST_AUDIO").is_err() {
+            return;
+        }
+        let tone = |s: usize| Sound { samples: (0..44_100 * s).map(|i| (i as f32 * 440.0 * 6.2832 / 44_100.0).sin() * 0.3).collect(), rate: 44_100 };
+        let p = Player::new().unwrap();
+        let t = Instant::now();
+        p.push(&tone(1), 1.0);
+        p.push(&tone(1), 1.0);
+        p.finish();
+        let d = t.elapsed().as_secs_f32();
+        println!("2 s de son jouées en {d:.2} s à {} Hz", p.rate);
+        // Certaines sorties (PulseAudio) gardent une à deux secondes d'avance.
+        assert!((1.8..6.0).contains(&d), "{d}");
+        // Coupure immédiate.
+        let p = Player::new().unwrap();
+        p.push(&tone(5), 1.0);
+        let q = p.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            q.stop();
+        });
+        let t = Instant::now();
+        p.finish();
+        assert!(t.elapsed() < Duration::from_millis(700));
+        // Une vraie phrase, si les modèles sont là.
+        if let Ok(root) = std::env::var("PULSE_TEST_VOICE") {
+            let mouth = super::super::engine::Mouth::load(std::path::Path::new(&root)).unwrap();
+            let p = Player::new().unwrap();
+            for s in ["Vous avez dépensé soixante quatorze euros cinquante en restaurants.", "Le compte est bon."] {
+                p.push(&mouth.say(s, 6, 1.0).unwrap(), 0.9);
+            }
+            p.finish();
+        }
+    }
+}

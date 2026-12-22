@@ -14,7 +14,7 @@ interface TestResult {
   ok: boolean;
 }
 
-function Row({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
+export function Row({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="row" style={{ justifyContent: "space-between", padding: "0.75rem 0", borderBottom: "1px solid var(--line)", gap: "1rem" }}>
       <div style={{ minWidth: 0 }}>
@@ -199,7 +199,7 @@ export function JarvisSettings() {
       <Row label="Assistant activé" hint="Il lit vos données pour répondre, sans jamais rien modifier">
         <Switch on={s.config.enabled} onChange={(v) => change({ enabled: v })} label="Assistant activé" />
       </Row>
-      <Row label="Raccourci" hint={s.shortcutError ? <span style={{ color: "var(--warn)" }}>{s.shortcutError}</span> : "Ouvre la barre, même quand Pulse est caché"}>
+      <Row label="Raccourci" hint={s.shortcutError ? <span style={{ color: "var(--warn)" }}>{s.shortcutError}</span> : "Appui court : ouvre la barre. Appui maintenu : parler à Jarvis"}>
         <Shortcut value={s.config.shortcut} onChange={(shortcut) => change({ shortcut })} />
       </Row>
       <Row label="IA locale (Ollama)" hint={s.version ? `Version ${s.version}. Vos données restent sur ce PC.` : "Ollama ne répond pas : ouvrez l'application Ollama, puis actualisez"}>

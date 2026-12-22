@@ -1,4 +1,4 @@
-import { Activity, ArrowUp, ChevronDown, ExternalLink, Eraser, Sparkles, Square, TriangleAlert } from "lucide-react";
+import { Activity, ArrowUp, ChevronDown, ExternalLink, Eraser, Mic, Sparkles, Square, TriangleAlert, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { errorMessage, invoke, listen, openExternal } from "../lib/ipc";
 import { useApp } from "../lib/store";
@@ -12,6 +12,8 @@ interface Exchange {
   error?: string;
   /** envoi à Claude en attente d'accord */
   draft?: ClaudeDraft;
+  /** question posée à la voix : la réponse est lue */
+  voice?: boolean;
 }
 
 const IDEAS = ["L'actu de mes stats", "Combien en restaurants ce mois-ci ?", "Qu'est-ce que j'ai demain ?"];
@@ -91,6 +93,22 @@ function Reply({ x, last, onClaude }: { x: Exchange; last: boolean; onClaude?: (
   );
 }
 
+/** Barres qui suivent le niveau du micro. */
+function Meter({ level }: { level: number }) {
+  return (
+    <span className="jv-meter" aria-hidden>
+      {[0.45, 0.8, 1, 0.7, 0.4].map((k, i) => (
+        <i key={i} style={{ height: `${Math.max(14, Math.min(100, level * 130 * k))}%` }} />
+      ))}
+    </span>
+  );
+}
+
+/** Ce que Jarvis dit : sa réponse, et ce qu'il attend. Claude ne part jamais sans un clic. */
+function aloud(a: JarvisAnswer, claude: boolean) {
+  return a.suggest && claude && !a.text.includes("Claude") ? `${a.text} Je peux demander à Claude : il me faut alors votre clic.` : a.text;
+}
+
 export function Bar() {
   const load = useApp((s) => s.load);
   const [text, setText] = useState("");
@@ -98,6 +116,11 @@ export function Bar() {
   const [step, setStep] = useState<string | null>(null);
   const [game, setGame] = useState<string | null>(null);
   const [claude, setClaude] = useState(false);
+  /** Voix : écoute en cours, compréhension, lecture, ou message à afficher. */
+  const [voice, setVoice] = useState<{ state: "listening" | "understanding" | "speaking" | "error" | "idle"; level: number; text?: string }>({ state: "idle", level: 0 });
+  /** Question entendue pendant qu'une autre était en cours. */
+  const [queued, setQueued] = useState<string | null>(null);
+  const [hovered, setHovered] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -118,17 +141,31 @@ export function Bar() {
     input.current?.select();
   }, [load]);
 
+  /** Récupère la question comprise ; une seule fois, même si la barre vient d'être créée. */
+  const take = useCallback(() => {
+    invoke<string | null>("voice_take").then((q) => q && setQueued(q)).catch(() => {});
+  }, []);
+
   useEffect(() => {
     refresh();
+    take();
     const offs = [
-      listen<{ fresh: boolean }>("jarvis://opened", ({ fresh }) => {
+      listen<{ state: string; detail: unknown }>("voice://state", ({ state, detail }) => {
+        if (state === "listening") setVoice({ state, level: Number(detail) || 0 });
+        else if (state === "understanding" || state === "speaking") setVoice({ state, level: 0 });
+        else if (state === "error" || state === "warning") setVoice((v) => ({ state: state === "error" ? "error" : v.state, level: 0, text: String(detail) }));
+        else setVoice({ state: "idle", level: 0 });
+        if (state === "heard") take();
+      }),
+      listen<{ fresh: boolean; voice?: boolean }>("jarvis://opened", ({ fresh, voice }) => {
         if (fresh) setTalk([]);
+        if (!voice) setVoice((v) => (v.state === "error" ? { state: "idle", level: 0 } : v));
         refresh();
       }),
       listen<string>("jarvis://step", (s) => setStep((cur) => (cur == null ? cur : s))),
     ];
     return () => offs.forEach((o) => o.then((off) => off()));
-  }, [refresh]);
+  }, [refresh, take]);
 
   // La fenêtre suit la hauteur du contenu.
   useLayoutEffect(() => {
@@ -179,6 +216,7 @@ export function Bar() {
       const r = await invoke<{ answer?: JarvisAnswer; draft?: ClaudeDraft } | null>("jarvis_claude_send", { id: x.draft.id, choices, web });
       if (r?.answer) patch(x.id, { answer: r.answer });
       else if (r?.draft) patch(x.id, { draft: r.draft });
+      if (x.voice && r) say(r.answer ? r.answer.text : "Claude a besoin d'une donnée de plus. J'attends votre accord à l'écran.");
     } catch (e) {
       patch(x.id, { error: errorMessage(e) });
     } finally {
@@ -188,28 +226,62 @@ export function Bar() {
     }
   };
 
-  const ask = async (q: string) => {
+  /** Lecture à voix haute ; une erreur s'affiche sans gêner la réponse écrite. */
+  const say = (t: string) => {
+    invoke("voice_speak", { text: t }).catch((e) => setVoice({ state: "error", level: 0, text: errorMessage(e) }));
+  };
+  const hush = () => {
+    if (voice.state === "speaking") invoke("voice_stop").catch(() => {});
+  };
+
+  const ask = async (q: string, spoken = false) => {
     const question = q.trim();
     if (!question || busy) return;
     const id = nextId.current++;
     setText("");
     dropDraft();
-    setTalk((t) => [...t.slice(-5), { id, question }]);
+    if (!spoken) hush();
+    setVoice((v) => (v.state === "speaking" ? v : { state: "idle", level: 0 }));
+    setTalk((t) => [...t.slice(-5), { id, question, voice: spoken }]);
     setStep("Un instant…");
     const finish = (p: Partial<Exchange> | null) => (p ? patch(id, p) : setTalk((t) => t.filter((x) => x.id !== id)));
     try {
       const answer = await invoke<JarvisAnswer | null>("jarvis_ask", { question });
       finish(answer ? { answer } : null);
       if (!answer) setText(question);
+      else if (spoken) say(aloud(answer, claude));
     } catch (e) {
       finish({ error: errorMessage(e) });
+      if (spoken) say("Je n'ai pas réussi à répondre. Le détail est à l'écran.");
     } finally {
       setStep(null);
       input.current?.focus();
     }
   };
 
+  // Question entendue : posée dès que Jarvis est libre (la précédente est abandonnée).
+  useEffect(() => {
+    if (!queued) return;
+    if (busy) {
+      invoke("jarvis_cancel").catch(() => {});
+      return;
+    }
+    setQueued(null);
+    ask(queued, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queued, busy]);
+
+  // Affichée pour la voix, donc sans la main : la barre se retire seule une fois l'échange fini.
+  useEffect(() => {
+    if (busy || pending || hovered || (voice.state !== "idle" && voice.state !== "error")) return;
+    const id = window.setTimeout(() => {
+      if (!document.hasFocus()) invoke("jarvis_hide").catch(() => {});
+    }, 12_000);
+    return () => window.clearTimeout(id);
+  }, [busy, pending, hovered, voice.state, talk]);
+
   const reset = () => {
+    hush();
     invoke("jarvis_reset").catch(() => {});
     setTalk([]);
     input.current?.focus();
@@ -219,16 +291,19 @@ export function Bar() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
-      if (!busy && pending) dropDraft();
+      if (voice.state === "speaking") invoke("voice_stop").catch(() => {});
+      else if (!busy && pending) dropDraft();
       else invoke(busy ? "jarvis_cancel" : "jarvis_hide").catch(() => {});
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busy, pending]);
+  }, [busy, pending, voice.state]);
+
+  const listening = voice.state === "listening" || voice.state === "understanding";
 
   return (
-    <div className="jv-wrap">
+    <div className="jv-wrap" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       <div className="jv" ref={panel}>
         <form
           onSubmit={(e) => {
@@ -236,20 +311,26 @@ export function Bar() {
             ask(text);
           }}
         >
-          <span className={`jv-logo ${busy ? "busy" : ""}`}>
-            <Activity size={19} strokeWidth={2.3} />
+          <span className={`jv-logo ${busy || voice.state === "understanding" ? "busy" : ""}`}>
+            {voice.state === "listening" ? <Mic size={19} strokeWidth={2.3} /> : <Activity size={19} strokeWidth={2.3} />}
           </span>
           <input
             ref={input}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={game ? `Une question pendant ${game} ?` : "Demandez à Jarvis…"}
+            placeholder={voice.state === "listening" ? "Je vous écoute…" : voice.state === "understanding" ? "Je comprends…" : game ? `Une question pendant ${game} ?` : "Demandez à Jarvis…"}
             aria-label="Question pour Jarvis"
             maxLength={500}
             spellCheck={false}
             autoComplete="off"
           />
-          {talk.length > 0 && !busy && (
+          {voice.state === "listening" && <Meter level={voice.level} />}
+          {voice.state === "speaking" && (
+            <button type="button" className="btn sm" onClick={hush} title="Échap">
+              <VolumeX size={14} /> Couper la voix
+            </button>
+          )}
+          {talk.length > 0 && !busy && !listening && voice.state !== "speaking" && (
             <button type="button" className="btn ghost sm icon-btn" onClick={reset} aria-label="Nouvelle conversation" title="Nouvelle conversation">
               <Eraser size={15} />
             </button>
@@ -265,7 +346,9 @@ export function Bar() {
           )}
         </form>
 
-        {talk.length === 0 && !busy && (
+        {voice.text && <div className="jv-heard">{voice.text}</div>}
+
+        {talk.length === 0 && !busy && !listening && (
           <div className="jv-ideas">
             {(game ? GAME_IDEAS : IDEAS).map((i) => (
               <button key={i} className="btn ghost sm" onClick={() => ask(i)}>

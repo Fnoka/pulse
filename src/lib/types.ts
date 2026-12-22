@@ -1,5 +1,5 @@
 /** Sous-catégories des Paramètres, affichées dans la barre latérale. */
-export type SettingsTab = "look" | "home" | "jarvis" | "links" | "system" | "updates" | "data" | "about";
+export type SettingsTab = "look" | "home" | "jarvis" | "voice" | "links" | "system" | "updates" | "data" | "about";
 export type PageId = "home" | "business" | "finances" | "agenda" | "pc" | "media" | "settings";
 
 export interface CpuInfo {
@@ -125,6 +125,26 @@ export interface JarvisStatus {
   models: { name: string; size: number; tools: boolean; thinking: boolean }[];
   used: string | null;
   suggested: { name: string; hint: string }[];
+}
+
+export interface VoiceConfig {
+  enabled: boolean;
+  mic: string;
+  reply: boolean;
+  voice: number;
+  speed: number;
+  volume: number;
+  duck: boolean;
+  online: boolean;
+  onlineVoice: string;
+}
+export interface VoiceStatus {
+  config: VoiceConfig;
+  installed: boolean;
+  installing: boolean;
+  bytes: number;
+  mics: { id: string; name: string }[];
+  onlineKey: boolean;
 }
 
 export interface MediaSession {

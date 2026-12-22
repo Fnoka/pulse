@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { Activity, ArrowLeft, Briefcase, CalendarDays, CloudDownload, Cpu, Database, Home, Info, LayoutGrid, Maximize2, Minimize2, Minus, Music2, Palette, Plug, Power, Settings, Wallet, X } from "lucide-react";
+import { Activity, ArrowLeft, Briefcase, CalendarDays, CloudDownload, Cpu, Database, Home, Info, LayoutGrid, Maximize2, Mic, Minimize2, Minus, Music2, Palette, Plug, Power, Settings, Wallet, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "../lib/ipc";
@@ -21,6 +21,7 @@ export const SETTINGS_TABS: Record<SettingsTab, { label: string; hint: string; i
   look: { label: "Apparence", hint: "Thème, couleurs, animations et prénom", icon: Palette },
   home: { label: "Accueil et navigation", hint: "Cartes affichées et ordre des pages", icon: LayoutGrid },
   jarvis: { label: "Jarvis", hint: "L'assistant, son IA locale et Claude en renfort", icon: Activity },
+  voice: { label: "Voix", hint: "Parler à Jarvis et l'entendre répondre", icon: Mic },
   links: { label: "Connexions", hint: "Shopify, banque, Google Agenda et capteurs", icon: Plug },
   system: { label: "Système", hint: "Démarrage, notifications et mode jeu", icon: Power },
   updates: { label: "Mises à jour", hint: "Version installée et installation automatique", icon: CloudDownload },

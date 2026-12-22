@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { GoogleCalendarConnect } from "../components/GoogleCalendar";
 import { PAGES, SETTINGS_TABS } from "../components/Shell";
 import { JarvisSettings } from "../components/JarvisSettings";
+import { VoiceSettings } from "../components/VoiceSettings";
 import { CardTitle, Confirm, Glass, Pending, Range, Seg, Switch } from "../components/ui";
 import { notify, useShopifyStatus } from "../hooks/data";
 import { errorMessage, invoke, isTauri, pickFile, pickSavePath } from "../lib/ipc";
@@ -254,6 +255,7 @@ export default function Settings() {
           </>
         )}
         {tab === "jarvis" && <JarvisSettings />}
+        {tab === "voice" && <VoiceSettings />}
         {tab === "links" && (
           <>
             <Glass>

@@ -17,13 +17,15 @@ fn below_100(n: u64) -> String {
             u => format!("{} {}", TENS[n as usize / 10], UNITS[u as usize]),
         },
         71 => "soixante et onze".into(),
-        70..=79 => format!("soixante {}", below_100(n - 60)),
-        80 => "quatre vingts".into(),
-        _ => format!("quatre vingt {}", below_100(n - 80)),
+        70..=79 => format!("soixante-{}", below_100(n - 60)),
+        80 => "quatrevingt".into(),
+        _ => format!("quatrevingt {}", below_100(n - 80)),
     }
 }
 
-/// Nombre entier en toutes lettres (sans traits d'union : la voix les lit mieux ainsi).
+/// Nombre entier en toutes lettres.
+/// L'orthographe est choisie pour l'oreille : essais à l'appui, la voix coupe « soixante quatorze »
+/// en deux nombres mais lit bien « soixante-quatorze », « quatrevingt cinq » et « dix huit ».
 pub fn number(n: u64) -> String {
     let join = |head: String, rest: u64| if rest == 0 { head } else { format!("{head} {}", number(rest)) };
     match n {
@@ -39,9 +41,9 @@ pub fn number(n: u64) -> String {
         }
         1000..=999_999 => {
             let k = n / 1000;
-// « deux cent mille », « quatre vingt mille » : pas de s devant « mille ».
+// « deux cent mille » : pas de s devant « mille ».
             let head = number(k);
-            let head = if head.ends_with("cents") || head.ends_with("vingts") { head.trim_end_matches('s').to_string() } else { head };
+            let head = if head.ends_with("cents") { head.trim_end_matches('s').to_string() } else { head };
             join(if k == 1 { "mille".into() } else { format!("{head} mille") }, n % 1000)
         }
         1_000_000..=999_999_999 => {
@@ -255,9 +257,9 @@ mod tests {
     #[test]
     fn writes_numbers() {
         for (n, w) in [
-            (0, "zéro"), (17, "dix sept"), (21, "vingt et un"), (70, "soixante dix"), (71, "soixante et onze"), (77, "soixante dix sept"), (80, "quatre vingts"),
-            (81, "quatre vingt un"), (91, "quatre vingt onze"), (99, "quatre vingt dix neuf"), (100, "cent"), (200, "deux cents"), (201, "deux cent un"),
-            (1000, "mille"), (1240, "mille deux cent quarante"), (2026, "deux mille vingt six"), (3000, "trois mille"), (80_000, "quatre vingt mille"), (200_000, "deux cent mille"),
+            (0, "zéro"), (17, "dix sept"), (21, "vingt et un"), (70, "soixante-dix"), (71, "soixante et onze"), (77, "soixante-dix sept"), (80, "quatrevingt"),
+            (81, "quatrevingt un"), (91, "quatrevingt onze"), (99, "quatrevingt dix neuf"), (100, "cent"), (200, "deux cents"), (201, "deux cent un"),
+            (1000, "mille"), (1240, "mille deux cent quarante"), (2026, "deux mille vingt six"), (3000, "trois mille"), (80_000, "quatrevingt mille"), (200_000, "deux cent mille"),
             (3_300, "trois mille trois cents"), (13_420, "treize mille quatre cent vingt"), (1_000_000, "un million"), (2_500_000, "deux millions cinq cent mille"),
         ] {
             assert_eq!(number(n), w);

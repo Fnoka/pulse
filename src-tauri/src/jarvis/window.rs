@@ -81,6 +81,7 @@ fn show(app: &AppHandle, focus: bool) {
         #[cfg(not(windows))]
         {
             let _ = w.show();
+            let _ = w.set_always_on_top(true);
             if focus {
                 let _ = w.set_focus();
             }
