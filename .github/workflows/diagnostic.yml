@@ -11,11 +11,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   essai:
-    strategy:
-      fail-fast: false
-      matrix:
-        version: [ancienne, nouvelle]
-    name: ${{ matrix.version }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -25,26 +20,12 @@ jobs:
           path: voix
           key: voix-parakeet-v3-supertonic-3
       - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a
-      - name: Installer la 1.0.0 publiée
-        if: matrix.version == 'ancienne'
-        shell: pwsh
-        run: |
-          Invoke-WebRequest https://github.com/hidzaoihgfr/pulse/releases/download/v1.0.0/Pulse_1.0.0_x64-setup.exe -OutFile setup.exe
-          Start-Process .\setup.exe -ArgumentList '/S' -Wait
-          "EXE=$env:LOCALAPPDATA\Pulse\pulse.exe" >> $env:GITHUB_ENV
       - uses: actions/setup-node@v4
-        if: matrix.version == 'nouvelle'
         with:
           node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
-        if: matrix.version == 'nouvelle'
-      - uses: Swatinem/rust-cache@v2
-        if: matrix.version == 'nouvelle'
-        with:
-          workspaces: src-tauri -> target
       - name: Construire cette version
-        if: matrix.version == 'nouvelle'
         shell: pwsh
         run: |
           npm ci
@@ -65,7 +46,7 @@ jobs:
           New-Item $reg -Force | Out-Null
           Set-ItemProperty $reg "pulse.exe" "--remote-debugging-port=9222 --remote-allow-origins=*"
           npm install --no-save --no-package-lock --prefix .github/essai playwright-core 2>&1 | Select-Object -Last 1
-          node .github/essai/pilote.mjs $env:EXE ${{ matrix.version }}
+          node .github/essai/pilote.mjs $env:EXE
           $code = $LASTEXITCODE
           echo "--- sortie d'erreur"; Get-Content err.txt -Tail 40
           echo "--- erreurs gardées"; Get-Content "$env:APPDATA\app.pulse.dashboard\erreurs.txt" -ErrorAction SilentlyContinue

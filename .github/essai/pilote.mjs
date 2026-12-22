@@ -1,11 +1,10 @@
 // Lance l'application Windows réelle, la pilote comme un utilisateur et signale toute fermeture inattendue.
-// Usage : node pilote.mjs <pulse.exe> [ancienne]
+// Usage : node pilote.mjs <pulse.exe>
 import { spawn } from "node:child_process";
 import { openSync } from "node:fs";
 import { chromium } from "playwright-core";
 
-const [exe, mode] = process.argv.slice(2);
-const old = mode === "ancienne";
+const [exe] = process.argv.slice(2);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let page, child, ended = null, crashed = false, failed = 0;
 
@@ -65,11 +64,7 @@ await step("prénom", async () => { const ui = JSON.parse(await call("settings_g
 await step("OK Jarvis activé", async () => { const r = await voice({ wake: true }); await wait(8000); return r + " " + (await call("voice_status")); });
 await step("lire une phrase", () => call("voice_speak", { text: "Bonjour. Ceci est un essai de la voix." }));
 await step("lecture", () => wait(6000));
-if (old) await step("trois accueils à la fois", () => page.evaluate(() => Promise.all([1, 2, 3].map(() => window.__TAURI_INTERNALS__.invoke("voice_welcome", { test: true }).catch(String))).then(String)));
 await step("cinq réglages de voix d'affilée", async () => { await Promise.all([0.8, 0.9, 1, 1.1, 1.2].map((speed) => voice({ speed }))); await wait(8000); });
-if (old) {
-  await step("analyse pendant l'accueil", () => page.evaluate(() => Promise.all(["optimize_windows", "optimize_parts", "optimize_network", "optimize_storage", "voice_welcome"].map((c) => window.__TAURI_INTERNALS__.invoke(c, { test: true }).then(() => "bien", String))).then(String)));
-}
 for (const n of ["Business", "Finances", "Agenda", "PC", "Média", "Accueil", "Paramètres"]) await step(`page ${n}`, async () => { await go(n); await wait(1200); });
 for (const question of ["éteins la musique", "ouvre calculator", "va sur youtube", "ouvre un truc inconnu", "mets le thème clair", "combien j'ai dépensé ce mois-ci"]) await step(`Jarvis : ${question}`, () => call("jarvis_ask", { question }));
 for (let i = 1; i <= 4; i++) {

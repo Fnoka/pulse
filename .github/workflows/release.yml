@@ -48,10 +48,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         if: steps.version.outputs.publish == 'true'
 
-      - uses: Swatinem/rust-cache@v2
-        if: steps.version.outputs.publish == 'true'
-        with:
-          workspaces: src-tauri -> target
+      # Pas de cache de compilation ici : la bibliothèque de voix n'y est pas conservée,
+      # et une version publiée doit toujours pouvoir se construire à partir de zéro.
 
       - name: Dépendances
         if: steps.version.outputs.publish == 'true'
