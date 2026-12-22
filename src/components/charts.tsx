@@ -371,7 +371,8 @@ export function Ring({ value, size = 92, stroke = 7, children, color = "var(--ac
   const v = value == null ? 0 : Math.max(0, Math.min(100, value));
   return (
     <div style={{ position: "relative", width: size, height: size, flexShrink: 0 }}>
-      <svg width={size} height={size} style={{ transform: "rotate(-90deg)" }}>
+      {/* overflow visible : sinon la lueur est coupée net aux bords du SVG et dessine un carré. */}
+      <svg width={size} height={size} style={{ transform: "rotate(-90deg)", overflow: "visible" }}>
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(127,127,127,0.15)" strokeWidth={stroke} />
         <circle
           cx={size / 2}

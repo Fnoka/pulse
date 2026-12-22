@@ -108,7 +108,7 @@ const ON: &[&str] = &["activ", "reactiv", "allum", "rallum", "remet", "met", "re
 
 /// Mot d'une famille, hors noms et participes (« modification », « supprimées »).
 fn stem(w: &str, list: &[&str]) -> bool {
-    (w == "cree" || !["tion", "tions", "ment", "ments", "ee", "ees", "eur", "eurs", "ier", "iers"].iter().any(|e| w.ends_with(e))) && list.iter().any(|k| w.starts_with(k))
+    (w == "cree" || w.ends_with("fier") || !["tion", "tions", "ment", "ments", "ee", "ees", "eur", "eurs", "ier", "iers"].iter().any(|e| w.ends_with(e))) && list.iter().any(|k| w.starts_with(k))
 }
 fn like(p: &str, list: &[&str]) -> bool {
     p.split_whitespace().any(|w| stem(w, list))

@@ -8,7 +8,6 @@ export interface CpuInfo {
   perCore: number[];
   frequencyMhz: number | null;
   baseMhz: number | null;
-  temperatureC: number | null;
   physicalCores: number | null;
   logicalCores: number;
 }
@@ -45,10 +44,8 @@ export interface Snapshot {
   memory: MemoryInfo;
   gpus: GpuInfo[];
   disks: DiskInfo[];
-  diskTemps: { name: string; temperatureC: number }[];
   network: { rxPerSec: number; txPerSec: number; totalRx: number; totalTx: number };
   uptimeSecs: number;
-  sensors: { source: "librehardwaremonitor" | "none" | "unsupported"; message: string };
 }
 
 export interface AppUsage {
@@ -72,7 +69,6 @@ export interface GameSession {
   startedAt: number;
   durationSecs: number;
   cpuAvg: number | null;
-  cpuTempMax: number | null;
   gpuAvg: number | null;
   gpuTempMax: number | null;
   ramMax: number | null;
@@ -154,6 +150,8 @@ export interface VoiceConfig {
   duck: boolean;
   online: boolean;
   onlineVoice: string;
+  /** saluer au lancement */
+  welcome: boolean;
 }
 export interface VoiceStatus {
   config: VoiceConfig;

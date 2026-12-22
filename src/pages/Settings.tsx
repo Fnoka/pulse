@@ -1,7 +1,7 @@
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Bell, CloudDownload, Database, Download, Eye, EyeOff, GripVertical, Info, Landmark, Link2, Monitor, Palette, Plug, Power, RotateCcw, Store, Upload, Cpu, Music2, LayoutGrid } from "lucide-react";
+import { Bell, CloudDownload, Database, Download, Eye, EyeOff, GripVertical, Info, Landmark, Link2, Monitor, Palette, Plug, Power, RotateCcw, Store, Upload, Music2, LayoutGrid } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { GoogleCalendarConnect } from "../components/GoogleCalendar";
 import { PAGES, SETTINGS_TABS } from "../components/Shell";
@@ -53,7 +53,6 @@ function Status({ ok, warn, children }: { ok?: boolean; warn?: boolean; children
 
 export default function Settings() {
   const { ui, updateUi, toast, fail, setPage, settingsTab: tab } = useApp();
-  const snap = useLive((s) => s.snapshot);
   const media = useLive((s) => s.media);
   const upd = useLive((s) => s.update);
   const shop = useShopifyStatus();
@@ -288,11 +287,6 @@ export default function Settings() {
                 <div style={{ fontWeight: 550, fontSize: "0.9rem", marginBottom: 8 }}>Google Agenda</div>
                 <GoogleCalendarConnect />
               </div>
-              <Row label="Capteurs matériels" hint={snap?.sensors.message ?? "—"}>
-                <Status ok={snap?.sensors.source === "librehardwaremonitor"} warn={snap?.sensors.source !== "librehardwaremonitor"}>
-                  <Cpu size={12} /> {snap ? (snap.sensors.source === "librehardwaremonitor" ? "LibreHardwareMonitor" : "Partiels") : "…"}
-                </Status>
-              </Row>
               <Row label="Sessions multimédias" hint={media?.error ?? (media?.supported ? `${media.sessions.length} session(s) détectée(s)` : "—")}>
                 <Status ok={!!media?.supported} warn={media != null && !media.supported}>
                   <Music2 size={12} /> {media?.supported ? "Actif" : "Indisponible"}

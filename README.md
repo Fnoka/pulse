@@ -26,7 +26,7 @@ src-tauri/src/
   shopify.rs            client credentials / jeton, GraphQL Admin, ShopifyQL, repli commandes
   jarvis/               assistant : consultations, contrôle des chiffres, Ollama, Steam, barre
   apps.rs, games.rs     applications gourmandes, mode jeu (desktop.rs : fenêtres Windows)
-  system/               sysinfo + PDH/DXGI/D3DKMT (win.rs) + LibreHardwareMonitor WMI (lhm.rs)
+  system/               sysinfo + PDH/DXGI/D3DKMT (win.rs)
   media/                GlobalSystemMediaTransportControls + Core Audio (win.rs)
   secrets.rs, settings.rs, data.rs
 ```
@@ -76,7 +76,6 @@ Un ancien jeton `shpat_…` reste accepté. Sans ShopifyQL, Pulse calcule CA, co
 
 ### Capteurs du PC
 - Sans droits admin : CPU, RAM, disques, réseau, uptime (sysinfo), utilisation GPU et VRAM (compteurs PDH, tous fabricants), température et fréquences GPU (D3DKMT, si le pilote les publie), fréquence CPU effective.
-- **Températures CPU / disques** : lancez [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases) en administrateur avec le pilote **PawnIO** ; Pulse lit ses capteurs via WMI. Sans lui : « indisponible », jamais une valeur inventée.
 
 ### Applications gourmandes
 Top 5 par processeur, mémoire ou carte graphique, regroupé par application (mesuré uniquement quand la page PC est affichée). La croix demande une fermeture normale ; l'arrêt forcé n'est proposé que si l'application tourne encore. Windows et Pulse ne peuvent pas être fermés d'ici.
@@ -94,7 +93,7 @@ Top 5 par processeur, mémoire ou carte graphique, regroupé par application (me
 - **Accord vocal exclu** : un envoi à Claude demande toujours un clic.
 
 ### Mode jeu
-Un jeu est reconnu après 10 s en plein écran s'il vient d'une bibliothèque connue (Steam, Epic, Xbox…) ou s'il utilise au moins 15 % de la carte graphique ; navigateurs et lecteurs vidéo sont exclus. Les parties de plus de 2 minutes sont enregistrées avec durée, usage moyen et températures maximales. Les mises à jour automatiques attendent la fin de la partie. Un jeu en mode fenêtré n'est pas détecté.
+Un jeu est reconnu après 10 s en plein écran s'il vient d'une bibliothèque connue (Steam, Epic, Xbox…) ou s'il utilise au moins 15 % de la carte graphique ; navigateurs et lecteurs vidéo sont exclus. Les parties de plus de 2 minutes sont enregistrées avec durée, usage moyen et température maximale de la carte graphique. Les mises à jour automatiques attendent la fin de la partie. Un jeu en mode fenêtré n'est pas détecté.
 
 ### Média
 API `GlobalSystemMediaTransportControlsSessionManager` (celle du panneau multimédia de Windows) : titre, artiste, pochette, progression, lecture/pause/suivant/précédent/position. Volume et sourdine par application via le mélangeur Core Audio (repli sur le volume système si l'application n'est pas trouvée).

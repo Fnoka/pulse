@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import { isTauri } from "../lib/ipc";
+import { invoke, isTauri } from "../lib/ipc";
 
 /**
  * Animation de lancement : un trait de lumière traverse l'écran comme un électrocardiogramme,
@@ -11,7 +11,6 @@ import { isTauri } from "../lib/ipc";
  */
 const REVEAL_MS = { full: 3650, reduced: 1400 };
 const FADE_MS = { full: 1150, reduced: 400 };
-const SKIP_MS = 260;
 
 /** wait : fenêtre pas encore affichée · play : animation · reveal : l'app apparaît dessous · done : retirée */
 export type IntroPhase = "wait" | "play" | "reveal" | "done";
@@ -32,9 +31,12 @@ async function whenWindowShown(signal: AbortSignal): Promise<void> {
   }
 }
 
+/** Aperçu navigateur (développement) : `?sansintro` évite d'attendre l'animation. */
+const NO_INTRO = !isTauri && new URLSearchParams(window.location.search).has("sansintro");
+
+/** L'animation va toujours au bout : ni clic ni touche ne l'interrompt. */
 export function useIntro(ready: boolean) {
   const [phase, setPhase] = useState<IntroPhase>("wait");
-  const [skipped, setSkipped] = useState(false);
 
   useEffect(() => {
     if (!ready) return;
@@ -43,37 +45,22 @@ export function useIntro(ready: boolean) {
       .catch(() => {}) // au moindre doute, on affiche l'application
       .then(() => {
         if (abort.signal.aborted) return;
-        setPhase(document.documentElement.dataset.motion === "off" ? "done" : "play");
+        // Message de bienvenue, s'il est activé et si la voix est installée.
+        invoke("voice_welcome").catch(() => {});
+        setPhase(NO_INTRO || document.documentElement.dataset.motion === "off" ? "done" : "play");
       });
     return () => abort.abort();
   }, [ready]);
 
   useEffect(() => {
     const mode = document.documentElement.dataset.motion === "reduced" ? "reduced" : "full";
-    if (phase === "play") {
-      const id = window.setTimeout(() => setPhase("reveal"), REVEAL_MS[mode]);
-      const skip = () => {
-        setSkipped(true);
-        setPhase("reveal");
-      };
-      const onKey = (e: KeyboardEvent) => {
-        if (e.key === "Escape" || e.key === "Enter" || e.key === " ") skip();
-      };
-      window.addEventListener("pointerdown", skip);
-      window.addEventListener("keydown", onKey);
-      return () => {
-        window.clearTimeout(id);
-        window.removeEventListener("pointerdown", skip);
-        window.removeEventListener("keydown", onKey);
-      };
-    }
-    if (phase === "reveal") {
-      const id = window.setTimeout(() => setPhase("done"), skipped ? SKIP_MS : FADE_MS[mode]);
-      return () => window.clearTimeout(id);
-    }
-  }, [phase, skipped]);
+    const next = phase === "play" ? (["reveal", REVEAL_MS[mode]] as const) : phase === "reveal" ? (["done", FADE_MS[mode]] as const) : null;
+    if (!next) return;
+    const id = window.setTimeout(() => setPhase(next[0]), next[1]);
+    return () => window.clearTimeout(id);
+  }, [phase]);
 
-  return { phase, skipped };
+  return { phase };
 }
 
 // Tracé du logo (scripts/icon.svg), dans ses coordonnées d'origine.
@@ -94,7 +81,7 @@ const COMET: [number, number, number, string][] = [
   [0.004, 13, 1, "#fff"],
 ];
 
-export function Splash({ phase, skipped }: { phase: IntroPhase; skipped: boolean }) {
+export function Splash({ phase }: { phase: IntroPhase }) {
   // Le trait part d'un bord de la fenêtre et sort par l'autre, quelle que soit sa largeur.
   const trace = useMemo(() => {
     const half = window.innerWidth / 2 / SCALE + 320;
@@ -102,7 +89,7 @@ export function Splash({ phase, skipped }: { phase: IntroPhase; skipped: boolean
   }, []);
   if (phase === "done") return null;
   return (
-    <div className={`splash ${phase} ${skipped ? "skipped" : ""}`} role="status" aria-label="Chargement de Pulse">
+    <div className={`splash ${phase}`} role="status" aria-label="Chargement de Pulse">
       <div className="splash-veil" />
       {phase !== "wait" && (
         <div className="splash-stage">

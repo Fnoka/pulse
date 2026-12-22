@@ -163,8 +163,6 @@ export interface HistoryPoint {
   gpu: number | null;
   rx: number;
   tx: number;
-  cpuTemp: number | null;
-  gpuTemp: number | null;
 }
 
 interface LiveStore {
@@ -194,8 +192,6 @@ export const useLive = create<LiveStore>((set, get) => ({
         gpu: g?.usage ?? null,
         rx: s.network.rxPerSec,
         tx: s.network.txPerSec,
-        cpuTemp: s.cpu.temperatureC,
-        gpuTemp: g?.temperatureC ?? null,
       };
       const h = get().history;
       const next = h.length >= HISTORY ? [...h.slice(h.length - HISTORY + 1), point] : [...h, point];

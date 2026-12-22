@@ -426,7 +426,7 @@ pub fn computer(s: &system::Snapshot) -> Block {
     let pct = |v: f32| format!("{}\u{a0}%", number(v as f64, 0));
     let deg = |v: f32| format!("{}\u{a0}°C", number(v as f64, 0));
     let mut parts = vec![format!("processeur à {}", pct(s.cpu.usage))];
-    b.line("Processeur", format!("{}{}", pct(s.cpu.usage), s.cpu.temperature_c.map(|t| format!(", {}", deg(t))).unwrap_or_else(|| ", température indisponible".into())));
+    b.line("Processeur", pct(s.cpu.usage));
     for g in &s.gpus {
         let usage = g.usage.map(pct);
         if let Some(u) = &usage {
@@ -445,9 +445,6 @@ pub fn computer(s: &system::Snapshot) -> Block {
     b.line("Mémoire vive", format!("{}, {} utilisés sur {}", pct(s.memory.usage), gigabytes(s.memory.used), gigabytes(s.memory.total)));
     if s.memory.usage >= 90.0 {
         b.alerts.push(format!("La mémoire vive est presque pleine ({}).", pct(s.memory.usage)));
-    }
-    if s.cpu.temperature_c.map(|t| t >= 90.0).unwrap_or(false) {
-        b.alerts.push(format!("Le processeur est à {}.", deg(s.cpu.temperature_c.unwrap())));
     }
     for d in s.disks.iter().filter(|d| !d.removable && d.total > 0) {
         let name = d.mount.trim_end_matches(['\\', ':']);

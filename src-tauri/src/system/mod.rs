@@ -1,12 +1,8 @@
 //! Surveillance matérielle en temps réel.
 //! - Multiplateforme (sysinfo) : CPU, RAM, disques, réseau, uptime.
 //! - Windows (module `win`) : GPU (PDH + DXGI + D3DKMT), fréquence CPU réelle.
-//! - Températures CPU/disques : LibreHardwareMonitor via WMI (module `lhm`).
 //! Une valeur absente est envoyée comme `null` — jamais estimée.
 
-#[cfg(windows)]
-mod lhm;
-mod sensors;
 #[cfg(windows)]
 mod win;
 
@@ -30,7 +26,6 @@ pub struct CpuInfo {
     pub per_core: Vec<f32>,
     pub frequency_mhz: Option<u64>,
     pub base_mhz: Option<u64>,
-    pub temperature_c: Option<f32>,
     pub physical_cores: Option<usize>,
     pub logical_cores: usize,
 }
@@ -71,26 +66,11 @@ pub struct DiskInfo {
 
 #[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct PhysicalDiskTemp {
-    pub name: String,
-    pub temperature_c: f32,
-}
-
-#[derive(Serialize, Clone, Default)]
-#[serde(rename_all = "camelCase")]
 pub struct NetworkInfo {
     pub rx_per_sec: u64,
     pub tx_per_sec: u64,
     pub total_rx: u64,
     pub total_tx: u64,
-}
-
-#[derive(Serialize, Clone, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct SensorStatus {
-    /// "librehardwaremonitor" | "none" | "unsupported"
-    pub source: String,
-    pub message: String,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -103,10 +83,8 @@ pub struct Snapshot {
     pub memory: MemoryInfo,
     pub gpus: Vec<GpuInfo>,
     pub disks: Vec<DiskInfo>,
-    pub disk_temps: Vec<PhysicalDiskTemp>,
     pub network: NetworkInfo,
     pub uptime_secs: u64,
-    pub sensors: SensorStatus,
 }
 
 /// Identité matérielle d'une carte graphique : (fabricant, modèle, sous-système, révision).
@@ -229,8 +207,6 @@ fn run(app: AppHandle) {
 
     #[cfg(windows)]
     let mut platform = win::Collector::new();
-    #[cfg(windows)]
-    let mut lhm_reader = lhm::Reader::new();
 
     let mut last = Instant::now();
     let mut tick: u64 = 0;
@@ -254,7 +230,6 @@ fn run(app: AppHandle) {
             per_core: sys.cpus().iter().map(|c| c.cpu_usage()).collect(),
             frequency_mhz: None,
             base_mhz,
-            temperature_c: None,
             physical_cores: physical,
             logical_cores: sys.cpus().len(),
         };
@@ -307,14 +282,6 @@ fn run(app: AppHandle) {
 
         #[allow(unused_mut)]
         let mut gpus: Vec<GpuInfo> = vec![];
-        #[allow(unused_mut)]
-        let mut disk_temps: Vec<PhysicalDiskTemp> = vec![];
-        #[allow(unused_mut, unused_assignments)]
-        let mut sensors = SensorStatus {
-            source: "unsupported".into(),
-            message: "Capteurs de température disponibles uniquement sous Windows.".into(),
-        };
-
         #[cfg(windows)]
         {
             let sample = platform.sample();
@@ -323,35 +290,6 @@ fn run(app: AppHandle) {
             }
             gpus = sample.gpus;
             *st.gpu_by_pid.lock() = sample.gpu_by_pid;
-            // WMI est plus lent : lecture une fois sur deux.
-            if tick % 2 == 0 || lhm_reader.last.is_none() {
-                lhm_reader.refresh();
-            }
-            match &lhm_reader.last {
-                Some(data) => {
-                    cpu.temperature_c = data.cpu_temp;
-                    for g in gpus.iter_mut() {
-                        if g.temperature_c.is_none() {
-                            g.temperature_c = data.gpu_temp_for(&g.name);
-                        }
-                    }
-                    disk_temps = data.disk_temps.clone();
-                    sensors = SensorStatus {
-                        source: "librehardwaremonitor".into(),
-                        message: if data.cpu_temp.is_some() {
-                            "Températures fournies par LibreHardwareMonitor.".into()
-                        } else {
-                            "LibreHardwareMonitor détecté, mais aucune température CPU (pilote PawnIO absent ou droits administrateur manquants).".into()
-                        },
-                    };
-                }
-                None => {
-                    sensors = SensorStatus {
-                        source: "none".into(),
-                        message: lhm_reader.status.clone(),
-                    };
-                }
-            }
         }
         #[cfg(not(windows))]
         let _ = &mut cpu;
@@ -364,10 +302,8 @@ fn run(app: AppHandle) {
             memory,
             gpus,
             disks: disk_list,
-            disk_temps,
             network,
             uptime_secs: System::uptime(),
-            sensors,
         };
         *st.latest.lock() = Some(snap.clone());
         if st.window_visible.load(Ordering::Relaxed) {

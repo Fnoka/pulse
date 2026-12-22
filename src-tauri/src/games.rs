@@ -29,7 +29,6 @@ pub struct GameSession {
     pub started_at: i64,
     pub duration_secs: i64,
     pub cpu_avg: Option<f64>,
-    pub cpu_temp_max: Option<f64>,
     pub gpu_avg: Option<f64>,
     pub gpu_temp_max: Option<f64>,
     pub ram_max: Option<i64>,
@@ -187,7 +186,6 @@ impl Tracker {
         self.gpu.add(gpu.and_then(|g| g.usage).map(f64::from));
         self.session.cpu_avg = self.cpu.get();
         self.session.gpu_avg = self.gpu.get();
-        keep_max(&mut self.session.cpu_temp_max, s.cpu.temperature_c.map(f64::from));
         keep_max(&mut self.session.gpu_temp_max, gpu.and_then(|g| g.temperature_c).map(f64::from));
         keep_max(&mut self.session.ram_max, Some(s.memory.used as i64));
         keep_max(&mut self.session.vram_max, gpu.and_then(|g| g.vram_used).map(|v| v as i64));
@@ -200,9 +198,9 @@ impl Tracker {
 
 fn save(db: &Db, s: &GameSession) -> AppResult<()> {
     db.0.lock().execute(
-        "INSERT OR REPLACE INTO game_sessions(id, path, name, started_at, duration_secs, cpu_avg, cpu_temp_max, gpu_avg, gpu_temp_max, ram_max, vram_max)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        params![s.id, s.path, s.name, s.started_at, s.duration_secs, s.cpu_avg, s.cpu_temp_max, s.gpu_avg, s.gpu_temp_max, s.ram_max, s.vram_max],
+        "INSERT OR REPLACE INTO game_sessions(id, path, name, started_at, duration_secs, cpu_avg, gpu_avg, gpu_temp_max, ram_max, vram_max)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![s.id, s.path, s.name, s.started_at, s.duration_secs, s.cpu_avg, s.gpu_avg, s.gpu_temp_max, s.ram_max, s.vram_max],
     )?;
     Ok(())
 }
@@ -221,7 +219,7 @@ fn summary(s: &GameSession) -> String {
         let v: Vec<String> = [avg.map(|a| format!("{a:.0} % en moyenne")), temp.map(|t| format!("{t:.0} °C max"))].into_iter().flatten().collect();
         (!v.is_empty()).then(|| format!("{label} : {}", v.join(", ")))
     };
-    [Some(duration_text(s.duration_secs)), part("Carte graphique", s.gpu_avg, s.gpu_temp_max), part("Processeur", s.cpu_avg, s.cpu_temp_max)]
+    [Some(duration_text(s.duration_secs)), part("Carte graphique", s.gpu_avg, s.gpu_temp_max), part("Processeur", s.cpu_avg, None)]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -328,7 +326,7 @@ fn finish(app: &AppHandle, s: &GameSession) {
 
 fn read(conn: &rusqlite::Connection, filter: &str, args: &[&dyn rusqlite::ToSql]) -> AppResult<Vec<GameSession>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, path, name, started_at, duration_secs, cpu_avg, cpu_temp_max, gpu_avg, gpu_temp_max, ram_max, vram_max
+        "SELECT id, path, name, started_at, duration_secs, cpu_avg, gpu_avg, gpu_temp_max, ram_max, vram_max
          FROM game_sessions WHERE {filter}"
     ))?;
     let rows = stmt
@@ -340,11 +338,10 @@ fn read(conn: &rusqlite::Connection, filter: &str, args: &[&dyn rusqlite::ToSql]
                 started_at: r.get(3)?,
                 duration_secs: r.get(4)?,
                 cpu_avg: r.get(5)?,
-                cpu_temp_max: r.get(6)?,
-                gpu_avg: r.get(7)?,
-                gpu_temp_max: r.get(8)?,
-                ram_max: r.get(9)?,
-                vram_max: r.get(10)?,
+                gpu_avg: r.get(6)?,
+                gpu_temp_max: r.get(7)?,
+                ram_max: r.get(8)?,
+                vram_max: r.get(9)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -466,7 +463,7 @@ mod tests {
         t.sample(&snap(1, 99.0, &[(99.0, 99.0)])); // même mesure : ignorée
         t.sample(&snap(2, 60.0, &[(1.0, 80.0), (100.0, 71.0)]));
         let s = &t.session;
-        assert_eq!((s.cpu_avg, s.gpu_avg, s.gpu_temp_max, s.cpu_temp_max), (Some(50.0), Some(95.0), Some(71.0), None));
+        assert_eq!((s.cpu_avg, s.gpu_avg, s.gpu_temp_max), (Some(50.0), Some(95.0), Some(71.0)));
         assert_eq!((s.ram_max, s.vram_max), (Some(2), Some(5)));
     }
 

@@ -243,6 +243,7 @@ pub fn run() {
             jarvis::jarvis_action_undo,
             jarvis::voice::voice_take,
             jarvis::voice::voice_speak,
+            jarvis::voice::voice_welcome,
             jarvis::voice::voice_stop,
             jarvis::voice::voice_status,
             jarvis::voice::voice_configure,

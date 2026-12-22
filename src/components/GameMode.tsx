@@ -125,14 +125,12 @@ export function GameMode({ delay = 0 }: { delay?: number }) {
               </Tip>
             )}
           </div>
-          <div className="grid" style={{ gridTemplateColumns: "repeat(4, 1fr)", gap: "12px 10px" }}>
+          <div className="grid" style={{ gridTemplateColumns: "repeat(3, 1fr)", gap: "12px 10px" }}>
             <Figure label="Durée" value={duration(shown.durationSecs)} />
             <Figure label="Graphique moyen" value={percent(shown.gpuAvg)} />
             <Figure label="Graphique max" value={degrees(shown.gpuTempMax)} hot={(shown.gpuTempMax ?? 0) >= 80} />
             <Figure label="Mémoire vidéo max" value={bytes(shown.vramMax)} />
-            <span />
             <Figure label="Processeur moyen" value={percent(shown.cpuAvg)} />
-            <Figure label="Processeur max" value={degrees(shown.cpuTempMax)} hot={(shown.cpuTempMax ?? 0) >= 85} />
             <Figure label="Mémoire vive max" value={bytes(shown.ramMax)} />
           </div>
           {all.length > 1 && (

@@ -247,7 +247,7 @@ function PcWidget() {
       ) : (
         <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", gap: "1.2rem", alignItems: "center" }}>
           <div className="grid" style={{ gap: 14 }}>
-            <Meter label="Processeur" value={s.cpu.usage} sub={t(s.cpu.temperatureC)} />
+            <Meter label="Processeur" value={s.cpu.usage} />
             <Meter label="Mémoire" value={s.memory.usage} />
             <Meter label="Carte graphique" value={g?.usage ?? null} sub={t(g?.temperatureC)} />
           </div>

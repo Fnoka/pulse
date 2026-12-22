@@ -10,6 +10,7 @@ mod models;
 mod online;
 mod spoken;
 mod wake;
+mod welcome;
 
 pub use heard::distance;
 
@@ -57,11 +58,13 @@ pub struct Config {
     pub duck: bool,
     pub online: bool,
     pub online_voice: String,
+    /// Saluer au lancement de Pulse.
+    pub welcome: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { enabled: true, wake: false, wake_in_game: true, mic: String::new(), reply: true, voice: 6, speed: 1.0, volume: 0.9, duck: true, online: false, online_voice: String::new() }
+        Config { enabled: true, wake: false, wake_in_game: true, mic: String::new(), reply: true, voice: 6, speed: 1.0, volume: 0.9, duck: true, online: false, online_voice: String::new(), welcome: true }
     }
 }
 
@@ -552,6 +555,92 @@ async fn local(app: &AppHandle, text: &str, c: &Config) -> AppResult<Sound> {
     tauri::async_runtime::spawn_blocking(move || mouth(&app)?.say(&text, voice, speed)).await.map_err(|e| AppError::msg(e.to_string()))?
 }
 
+// ---------------- Message de bienvenue ----------------
+
+/// Le logo apparaît à ce moment de l'animation.
+const WELCOME_AT: Duration = Duration::from_millis(1100);
+/// Pas encore préparé et trop long à créer : on se tait plutôt que de parler après l'animation.
+const WELCOME_LIMIT: Duration = Duration::from_millis(3200);
+
+async fn synthesize(app: &AppHandle, text: &str, c: &Config, online: bool) -> AppResult<Sound> {
+    let text = spoken::spoken(text);
+    if online {
+        online::say(online::URL, &online::key()?, &c.online_voice, &text, c.speed).await
+    } else {
+        local(app, &text, c).await
+    }
+}
+
+/// Crée les messages manquants (matin, après-midi, soir) et retire les anciens.
+async fn prepare_welcome(app: &AppHandle) {
+    let c = config(app);
+    let online = c.online && online::has_key();
+    let Ok(folder) = root(app).map(|r| r.join("accueil")) else { return };
+    if !c.welcome || !(online || installed(app)) || games::is_playing(app) {
+        return;
+    }
+    let mut keep = vec![];
+    for m in welcome::MOMENTS {
+        let text = welcome::text(m, &user_name(app));
+        let file = welcome::file(&folder, &text, &c, online);
+        if !file.exists() {
+            match synthesize(app, &text, &c, online).await.and_then(|s| welcome::save(&file, &s)) {
+                Ok(()) => {}
+                Err(e) => return log::warn!("message de bienvenue : {e}"),
+            }
+        }
+        keep.push(file);
+    }
+    welcome::prune(&folder, &keep);
+}
+
+fn user_name(app: &AppHandle) -> String {
+    settings::get_raw(&app.state::<Db>(), "ui").ok().flatten().and_then(|v| v["userName"].as_str().map(String::from)).unwrap_or_default()
+}
+
+/// Dit bonjour. `test` : essai depuis les réglages, sans contrainte de temps.
+#[tauri::command]
+pub async fn voice_welcome(app: AppHandle, test: Option<bool>) -> AppResult<()> {
+    let started = Instant::now();
+    let test = test.unwrap_or(false);
+    let c = config(&app);
+    let online = c.online && online::has_key();
+    if !(online || installed(&app)) {
+        return if test { Err(AppError::msg("La voix de Jarvis n'est pas installée.")) } else { Ok(()) };
+    }
+    if !test && (!c.welcome || games::is_playing(&app)) {
+        return Ok(());
+    }
+    let text = welcome::text(welcome::moment(chrono::Timelike::hour(&chrono::Local::now())), &user_name(&app));
+    let file = welcome::file(&root(&app)?.join("accueil"), &text, &c, online);
+    let sound = match welcome::load(&file) {
+        Ok(s) => s,
+        Err(_) => {
+            let s = synthesize(&app, &text, &c, online).await?;
+            let _ = welcome::save(&file, &s);
+            s
+        }
+    };
+    if test || started.elapsed() < WELCOME_LIMIT {
+        if !test {
+            tokio::time::sleep(WELCOME_AT.saturating_sub(started.elapsed())).await;
+        }
+        hush(&app);
+        let st = app.state::<VoiceState>();
+        let id = st.speech.load(Ordering::Relaxed);
+        let p = Player::new()?;
+        *st.player.lock() = Some(p.clone());
+        duck(&app, true);
+        p.push(&sound, c.volume);
+        let _ = tauri::async_runtime::spawn_blocking(move || p.finish()).await;
+        if st.speech.load(Ordering::Relaxed) == id {
+            hush(&app);
+        }
+    }
+    prepare_welcome(&app).await;
+    Ok(())
+}
+
 // ---------------- Commandes ----------------
 
 /// La barre récupère la question comprise (une seule fois).
@@ -618,6 +707,8 @@ pub fn voice_configure(app: AppHandle, value: Config) -> AppResult<()> {
     if restart {
         app.state::<VoiceState>().changes.fetch_add(1, Ordering::Relaxed);
     }
+    // Voix ou vitesse changée : les messages de bienvenue sont refaits en arrière-plan.
+    tauri::async_runtime::spawn(async move { prepare_welcome(&app).await });
     Ok(())
 }
 
@@ -665,6 +756,10 @@ pub async fn voice_install(app: AppHandle) -> AppResult<()> {
     }
     .await;
     st.installing.store(false, Ordering::Relaxed);
+    if result.is_ok() {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { prepare_welcome(&app).await });
+    }
     result
 }
 

@@ -50,17 +50,15 @@ function snapshot(): Snapshot {
     ts: Date.now(),
     hostname: "APERÇU",
     os: "Windows 11 Pro 24H2",
-    cpu: { name: "AMD Ryzen 7 7800X3D 8-Core Processor", usage: cpu, perCore: Array.from({ length: 16 }, (_, i) => Math.max(0, Math.min(100, cpu + Math.sin(t + i) * 20))), frequencyMhz: 4700 + Math.round(Math.sin(t) * 300), baseMhz: 4200, temperatureC: 52 + cpu / 6, physicalCores: 8, logicalCores: 16 },
+    cpu: { name: "AMD Ryzen 7 7800X3D 8-Core Processor", usage: cpu, perCore: Array.from({ length: 16 }, (_, i) => Math.max(0, Math.min(100, cpu + Math.sin(t + i) * 20))), frequencyMhz: 4700 + Math.round(Math.sin(t) * 300), baseMhz: 4200, physicalCores: 8, logicalCores: 16 },
     memory: { total: 32 * 1024 ** 3, used: 14.2 * 1024 ** 3, available: 17.8 * 1024 ** 3, usage: 44.4 },
     gpus: [{ name: "NVIDIA GeForce RTX 4070 SUPER", usage: 25 + Math.sin(t / 3) * 20, temperatureC: 48 + Math.sin(t / 5) * 4, vramUsed: 3.4 * 1024 ** 3, vramTotal: 12 * 1024 ** 3, coreMhz: 2475, memoryMhz: 10501 }],
     disks: [
       { name: "Windows", mount: "C:\\", kind: "SSD", fileSystem: "NTFS", total: 1000 * 1e9, available: 412 * 1e9, used: 588 * 1e9, removable: false },
       { name: "Data", mount: "D:\\", kind: "HDD", fileSystem: "NTFS", total: 2000 * 1e9, available: 1270 * 1e9, used: 730 * 1e9, removable: false },
     ],
-    diskTemps: [{ name: "Samsung SSD 980 PRO 1TB", temperatureC: 41 }],
     network: { rxPerSec: Math.max(0, 2.4e6 + Math.sin(t) * 2e6), txPerSec: Math.max(0, 3e5 + Math.cos(t) * 2e5), totalRx: 48e9, totalTx: 6e9 },
     uptimeSecs: 3 * 3600 + 1200 + Math.floor(t % 1000),
-    sensors: { source: "librehardwaremonitor", message: "Aperçu navigateur" },
   };
 }
 
@@ -115,14 +113,14 @@ let apps: AppUsage[] = [
   { id: "spotify", name: "Spotify", processes: 5, cpu: 0.4, memory: 0.5 * G, gpu: 0.2, closable: true },
 ];
 let asked = "";
-const game = (id: string, name: string, hoursAgo: number, secs: number, gpu: number, gt: number, cpuAvg: number, ct: number): GameSession => ({
-  id, name, path: `C:\\${name}.exe`, startedAt: Date.now() - hoursAgo * 3_600_000, durationSecs: secs, gpuAvg: gpu, gpuTempMax: gt, cpuAvg, cpuTempMax: ct, ramMax: 17.4 * G, vramMax: 6.2 * G,
+const game = (id: string, name: string, hoursAgo: number, secs: number, gpu: number, gt: number, cpuAvg: number): GameSession => ({
+  id, name, path: `C:\\${name}.exe`, startedAt: Date.now() - hoursAgo * 3_600_000, durationSecs: secs, gpuAvg: gpu, gpuTempMax: gt, cpuAvg, ramMax: 17.4 * G, vramMax: 6.2 * G,
 });
 let games: GameSession[] = [
-  game("g1", "Hades II", 5, 5040, 72, 66, 31, 68),
-  game("g2", "Cyberpunk 2077", 27, 9360, 97, 81, 58, 79),
-  game("g3", "Rocket League", 52, 2700, 48, 61, 24, 62),
-  game("g4", "Hades II", 76, 3900, 70, 65, 30, 67),
+  game("g1", "Hades II", 5, 5040, 72, 66, 31),
+  game("g2", "Cyberpunk 2077", 27, 9360, 97, 81, 58),
+  game("g3", "Rocket League", 52, 2700, 48, 61, 24),
+  game("g4", "Hades II", 76, 3900, 70, 65, 30),
 ];
 let ignoredGames = 0;
 
@@ -135,7 +133,7 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "settings_set": mem[a.key] = a.value; return null as T;
     case "system_snapshot": return snapshot() as T;
     case "voice_status": return {
-      config: (mem.voice ??= { enabled: true, wake: false, wakeInGame: true, mic: "", reply: true, voice: 6, speed: 1, volume: 0.9, duck: true, online: false, onlineVoice: "" }),
+      config: (mem.voice ??= { enabled: true, wake: false, wakeInGame: true, mic: "", reply: true, voice: 6, speed: 1, volume: 0.9, duck: true, online: false, onlineVoice: "", welcome: true }),
       installed: !new URLSearchParams(location.search).has("sansvoix"), installing: false, bytes: 617026209, mics: [{ id: "a", name: "Micro (USB)" }], onlineKey: !!mem.voiceKey, wakeOn: !!(mem.voice as any).wake, wakeError: null,
     } as T;
     case "voice_configure": mem.voice = a.value; return null as T;
@@ -207,7 +205,7 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
       return false as T;
     }
     case "games_state": {
-      const active = new URLSearchParams(location.search).has("jeu") ? game("live", "Hades II", 0.4, 1440, 74, 64, 33, 66) : null;
+      const active = new URLSearchParams(location.search).has("jeu") ? game("live", "Hades II", 0.4, 1440, 74, 64, 33) : null;
       return { enabled: true, active, sessions: games, weekSecs: games.reduce((n, g) => n + g.durationSecs, 0), ignored: ignoredGames } as T;
     }
     case "game_delete": games = games.filter((g) => g.id !== a.id); return null as T;

@@ -177,7 +177,7 @@ const DETAILS: &[(&str, &[&str], &[&str])] = &[
     ("Ventes", &["produit", "produits", "meilleure vente", "meilleures ventes"], &["Produit"]),
     ("PC", &["carte graphique", "gpu", "memoire video"], &["Carte graphique"]),
     ("PC", &["processeur", "cpu"], &["Processeur"]),
-    ("PC", &["temperature", "temperatures", "chauffe", "chaud"], &["Processeur", "Carte graphique"]),
+    ("PC", &["temperature", "temperatures", "chauffe", "chaud"], &["Carte graphique"]),
     ("PC", &["disque", "disques", "stockage", "place", "espace"], &["Disque"]),
     ("PC", &["ram", "memoire", "memoire vive"], &["Mémoire vive"]),
     ("PC", &["allume"], &["Allumé depuis"]),
@@ -467,7 +467,7 @@ mod tests {
         let d = |q: &str| detail(q, &b);
         assert_eq!(d("il me reste combien de place ?").as_deref(), Some("Disque C : 210,0 Go libres sur 930,0 Go."));
         assert_eq!(d("ma carte graphique chauffe ?").as_deref(), Some("Carte graphique (RTX 4060 Ti) : 38 %, 48 °C."));
-        assert_eq!(d("mon PC chauffe ?").as_deref(), Some("Processeur : 12 %, 52 °C. Carte graphique (RTX 4060 Ti) : 38 %, 48 °C."));
+        assert_eq!(d("mon PC chauffe ?").as_deref(), Some("Carte graphique (RTX 4060 Ti) : 38 %, 48 °C."));
         assert_eq!(d("comment va mon PC ?"), None);
     }
 

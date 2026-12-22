@@ -1,9 +1,9 @@
-import { Clock, Cpu, Gauge, HardDrive, MemoryStick, MonitorSmartphone, Network, Thermometer } from "lucide-react";
+import { Clock, Cpu, HardDrive, MemoryStick, MonitorSmartphone, Network } from "lucide-react";
 import { Legend, Ring } from "../components/charts";
 import { LiveChart } from "../components/LiveChart";
 import { GameMode } from "../components/GameMode";
 import { TopApps } from "../components/TopApps";
-import { Banner, CardTitle, Glass, Tip } from "../components/ui";
+import { CardTitle, Glass, Tip } from "../components/ui";
 import { bytes, duration, speed } from "../lib/format";
 import { useLive, type HistoryPoint } from "../lib/store";
 
@@ -39,7 +39,6 @@ function RingValue({ v, label }: { v: number | null; label: string }) {
 export default function PC() {
   const s = useLive((st) => st.snapshot);
   const hist = useLive((st) => st.history);
-  const tempHint = "Températures fournies par LibreHardwareMonitor (CPU, disques) et par le pilote graphique via Windows (GPU).";
 
   if (!s) {
     return (
@@ -47,7 +46,7 @@ export default function PC() {
         <div className="page-head">
           <div>
             <h1>PC</h1>
-            <div className="sub">Connexion aux capteurs…</div>
+            <div className="sub">Lecture des composants…</div>
           </div>
         </div>
         <div className="grid cols-2">
@@ -78,12 +77,6 @@ export default function PC() {
         </div>
       </div>
 
-      {s.sensors.source === "none" && (
-        <div style={{ marginBottom: "1rem" }}>
-          <Banner kind="warn">{s.sensors.message}</Banner>
-        </div>
-      )}
-
       <div className="grid cols-2">
         {/* CPU */}
         <Glass>
@@ -94,9 +87,8 @@ export default function PC() {
             </Ring>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div className="ellipsis" style={{ fontWeight: 600, marginBottom: 10 }}>{s.cpu.name}</div>
-              <div className="grid" style={{ gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
+              <div className="grid" style={{ gridTemplateColumns: "repeat(2, 1fr)", gap: 10 }}>
                 <Stat label="Fréquence" value={s.cpu.frequencyMhz ? `${(s.cpu.frequencyMhz / 1000).toFixed(2)} GHz` : <span className="faint">—</span>} hint="Fréquence effective calculée par Windows (compteur « % Processor Performance »)." />
-                <Stat label="Température" value={temp(s.cpu.temperatureC)} hint={tempHint} />
                 <Stat label="Cœurs / threads" value={`${s.cpu.physicalCores ?? "?"} / ${s.cpu.logicalCores}`} />
               </div>
             </div>
@@ -150,7 +142,7 @@ export default function PC() {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="ellipsis" style={{ fontWeight: 600, marginBottom: 10 }}>{gpu.name}</div>
                   <div className="grid" style={{ gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
-                    <Stat label="Température" value={temp(gpu.temperatureC)} hint={tempHint} />
+                    <Stat label="Température" value={temp(gpu.temperatureC)} hint="Fournie par le pilote de la carte graphique." />
                     <Stat label="Fréquence cœur" value={gpu.coreMhz ? `${gpu.coreMhz} MHz` : <span className="faint">—</span>} />
                     <Stat label="Fréquence mémoire" value={gpu.memoryMhz ? `${gpu.memoryMhz} MHz` : <span className="faint">—</span>} />
                   </div>
@@ -230,23 +222,6 @@ export default function PC() {
                 </div>
               );
             })}
-          </div>
-          <div style={{ marginTop: "1rem", paddingTop: "0.9rem", borderTop: "1px solid var(--line)" }}>
-            <div className="row" style={{ gap: 8, fontSize: "0.8rem", marginBottom: 8 }}>
-              <Thermometer size={14} style={{ opacity: 0.7 }} />
-              <span className="muted">Températures des disques physiques</span>
-            </div>
-            {s.diskTemps.length === 0 ? (
-              <div className="faint" style={{ fontSize: "0.8rem" }}>Indisponibles sans LibreHardwareMonitor.</div>
-            ) : (
-              <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-                {s.diskTemps.map((t) => (
-                  <span key={t.name} className="badge" style={{ height: "1.7rem", fontSize: "0.76rem" }}>
-                    <Gauge size={12} /> {t.name} · <span className="num">{t.temperatureC.toFixed(0)} °C</span>
-                  </span>
-                ))}
-              </div>
-            )}
           </div>
         </Glass>
       </div>

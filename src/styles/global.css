@@ -1431,9 +1431,6 @@ code {
   animation: splash-letter 1100ms var(--ease) both;
 }
 /* Passer l'animation (clic, Échap, Entrée, Espace) : fondu court. */
-.splash.skipped {
-  animation: splash-out 240ms ease both;
-}
 @keyframes splash-out {
   from {
     opacity: 1;
