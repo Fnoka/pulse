@@ -1,9 +1,9 @@
-import { Activity, CircleCheck, Download, RefreshCw } from "lucide-react";
+import { Activity, CircleCheck, Download, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, invoke, isTauri, listen, openExternal } from "../lib/ipc";
 import { useApp } from "../lib/store";
 import type { JarvisStatus } from "../lib/types";
-import { Banner, CardTitle, Glass, Pending, Switch } from "./ui";
+import { Banner, CardTitle, Glass, Switch } from "./ui";
 
 interface TestResult {
   model: string;
@@ -57,6 +57,73 @@ function Shortcut({ value, onChange }: { value: string; onChange: (v: string) =>
     <button className="btn sm num" onClick={() => setListening(!listening)} style={{ minWidth: 110 }}>
       {listening ? "Appuyez sur les touches…" : pretty(value)}
     </button>
+  );
+}
+
+const usd = (v: number) => `${v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+
+/** Claude en renfort : clé, activation, plafond, test. */
+function ClaudeRows({ status, onChange }: { status: JarvisStatus; onChange: () => void }) {
+  const { toast, fail } = useApp();
+  const { config, hasKey, spent } = status.claude;
+  const [key, setKey] = useState("");
+  const [test, setTest] = useState<{ ok: boolean; text: string } | "running" | null>(null);
+
+  const run = async (cmd: string, args: Record<string, unknown>, done?: string) => {
+    try {
+      await invoke(cmd, args);
+      if (done) toast(done, "ok");
+      onChange();
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+  };
+  const check = async () => {
+    setTest("running");
+    try {
+      setTest({ ok: true, text: `Clé valide, ${await invoke<string>("jarvis_claude_test")} est accessible. Aucune donnée n'a été envoyée.` });
+    } catch (e) {
+      setTest({ ok: false, text: errorMessage(e) });
+    }
+  };
+  const save = async () => {
+    const ok = await run("jarvis_claude_key", { key });
+    setKey("");
+    if (ok) check();
+  };
+
+  return (
+    <>
+      <Row label="Claude en renfort" hint="Pour les questions difficiles. Avant chaque envoi, vous voyez le texte exact et pouvez en retirer des lignes">
+        <Switch on={config.enabled} onChange={(enabled) => (hasKey ? run("jarvis_claude_configure", { value: { ...config, enabled } }) : toast("Enregistrez d'abord votre clé Claude", "info"))} label="Claude en renfort" />
+      </Row>
+      <Row
+        label="Clé Claude"
+        hint={hasKey ? "Rangée dans le coffre-fort de Windows" : <>L'API se paie à part d'un abonnement Claude. <button className="link" onClick={() => openExternal("https://platform.claude.com/settings/keys").catch(() => {})}>Créer une clé</button></>}
+      >
+        {hasKey ? (
+          <div className="row">
+            <button className="btn sm" onClick={check} disabled={test === "running"}><CircleCheck size={13} /> {test === "running" ? "Test…" : "Tester"}</button>
+            <button className="btn sm danger icon-btn" onClick={() => { setTest(null); run("jarvis_claude_key", { key: null }, "Clé supprimée"); }} aria-label="Supprimer la clé"><Trash2 size={13} /></button>
+          </div>
+        ) : (
+          <form className="row" onSubmit={(e) => { e.preventDefault(); if (key.trim()) save(); }}>
+            <input className="input" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-ant-…" aria-label="Clé Claude" style={{ width: 150, height: "1.95rem", fontSize: "0.8rem" }} />
+            <button className="btn sm" disabled={!key.trim()}>Enregistrer</button>
+          </form>
+        )}
+      </Row>
+      {test && test !== "running" && <div style={{ marginTop: 10 }}><Banner kind={test.ok ? "info" : "err"}>{test.text}</Banner></div>}
+      {hasKey && (
+        <Row label="Plafond mensuel" hint={`${usd(spent)} dépensés ce mois-ci. Au plafond, Jarvis cesse d'appeler Claude`}>
+          <select className="input" style={{ width: 90, height: "1.95rem", padding: "0 0.6rem", fontSize: "0.8rem" }} value={config.cap} onChange={(e) => run("jarvis_claude_configure", { value: { ...config, cap: Number(e.target.value) } })} aria-label="Plafond mensuel">
+            {[...new Set([1, 2, 5, 10, 20, 50, config.cap])].sort((a, b) => a - b).map((c) => <option key={c} value={c}>{c} $</option>)}
+          </select>
+        </Row>
+      )}
+    </>
   );
 }
 
@@ -176,9 +243,7 @@ export function JarvisSettings({ delay = 0 }: { delay?: number }) {
           </Banner>
         </div>
       )}
-      <Row label="Claude en renfort" hint="Pour les questions difficiles, avec votre accord à chaque envoi">
-        <Pending>Prochaine version</Pending>
-      </Row>
+      <ClaudeRows status={s} onChange={load} />
     </Glass>
   );
 }

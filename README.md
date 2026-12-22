@@ -33,7 +33,7 @@ src-tauri/src/
 
 ## Prérequis (une seule fois)
 
-1. **Rust ≥ 1.92** : `rustup update stable`
+1. **Rust ≥ 1.94.1** : `rustup update stable`
 2. **Visual Studio Build Tools** avec la charge « Développement Desktop en C++ » (MSVC + SDK Windows)
 3. **Node.js ≥ 20**
 4. WebView2 : déjà présent sur Windows 11 (l'installateur le télécharge sinon)
@@ -87,7 +87,8 @@ Top 5 par processeur, mémoire ou carte graphique, regroupé par application (me
 - **Sans IA** (partie en cours, Ollama fermé) : les questions courantes sont comprises par des règles simples.
 - **Pendant une partie** : le modèle est déchargé de la carte graphique. Les notes de mise à jour officielles viennent de l'interface publique de Steam ; seul le nom du jeu est envoyé.
 - **Rien n'est conservé** : la conversation reste en mémoire et s'efface après 10 minutes.
-- **Suite prévue** : Claude en renfort (avec accord à chaque envoi), puis actions, voix et mot d'activation. Les consultations déclarent un accès `Read` ou `Action` (`src-tauri/src/jarvis/tools.rs`) ; seules les lectures sont exécutées.
+- **Claude en renfort** (désactivé par défaut) : `claude-opus-5-6` via le SDK Rust officiel, avec votre clé rangée dans le Gestionnaire d'identification Windows. Rien ne part sans accord : la barre montre le texte exact, dont chaque ligne peut être retirée, et redemande l'accord si Claude veut une donnée de plus. Recherche internet au choix. Plafond mensuel (5 $ par défaut). Anthropic conserve les échanges 30 jours ; si Opus décline à tort une question, un autre modèle Claude peut prendre le relais.
+- **Suite prévue** : actions, voix et mot d'activation. Les consultations déclarent un accès `Read` ou `Action` (`src-tauri/src/jarvis/tools.rs`) ; seules les lectures sont exécutées.
 
 ### Mode jeu
 Un jeu est reconnu après 10 s en plein écran s'il vient d'une bibliothèque connue (Steam, Epic, Xbox…) ou s'il utilise au moins 15 % de la carte graphique ; navigateurs et lecteurs vidéo sont exclus. Les parties de plus de 2 minutes sont enregistrées avec durée, usage moyen et températures maximales. Les mises à jour automatiques attendent la fin de la partie. Un jeu en mode fenêtré n'est pas détecté.

@@ -5,10 +5,13 @@
 //! 2. Elle rédige ; chaque nombre de sa réponse est vérifié (`check`). Au moindre doute, Pulse répond lui-même.
 //! 3. Sans IA (partie en cours, Ollama absent), `intent` comprend les questions courantes.
 //!
+//! 4. Claude (`claude`) ne sert qu'en renfort, à la demande, après accord sur le texte exact envoyé.
+//!
 //! Suite prévue : les actions s'ajouteront dans `tools` avec `Access::Action` et une confirmation ;
 //! la voix enverra son texte à `jarvis_ask`, comme la barre.
 mod brief;
 mod check;
+mod claude;
 mod facts;
 mod intent;
 mod ollama;
@@ -57,7 +60,7 @@ struct Turn {
     question: String,
     answer: String,
     calls: Vec<Call>,
-    data: String,
+    blocks: Vec<Block>,
 }
 
 pub struct JarvisState {
@@ -70,6 +73,8 @@ pub struct JarvisState {
     /// Modèle éventuellement chargé par Pulse, à libérer quand une partie commence.
     warmed: Mutex<Option<String>>,
     ollama: Ollama,
+    /// Envoi à Claude en attente d'accord.
+    draft: Mutex<Option<claude::Session>>,
 }
 
 impl JarvisState {
@@ -82,18 +87,24 @@ impl JarvisState {
             shortcut_error: Mutex::new(None),
             warmed: Mutex::new(None),
             ollama: Ollama::new(ollama::URL),
+            draft: Mutex::new(None),
         }
     }
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Answer {
     pub text: String,
-    /// "ai" : rédigé par l'IA locale et vérifié ; "pulse" : écrit par Pulse.
+    /// "ai" : rédigé par l'IA locale et vérifié ; "pulse" : écrit par Pulse ; "claude".
     pub by: &'static str,
     pub note: Option<String>,
     pub blocks: Vec<Block>,
+    /// La question dépasse l'IA locale : proposer Claude.
+    pub suggest: bool,
+    pub sources: Vec<claude::Source>,
+    /// Coût de la réponse de Claude, en dollars.
+    pub cost: Option<f64>,
 }
 
 fn config(db: &Db) -> Config {
@@ -219,15 +230,21 @@ struct Thought {
     blocks: Vec<Block>,
 }
 
+/// Fonction proposée à l'IA locale quand Claude est activé, pour qu'elle passe la main.
+const HANDOVER: &str = "renfort";
+
 enum Failure {
     Ollama(String),
+    /// L'IA locale estime que la question la dépasse.
+    TooHard { calls: Vec<Call>, blocks: Vec<Block> },
     /// Chiffres impossibles à vérifier : on garde les données déjà consultées.
     Unverified { calls: Vec<Call>, blocks: Vec<Block> },
 }
 
 /// Boucle question → consultations → rédaction → vérification.
 /// `known` : consultations déduites de la question sans IA. `now` : à faire d'emblée.
-async fn think<F, Fut>(ai: &Ollama, model: &Model, system: String, turns: &[(String, String, String)], question: &str, known: &[Call], now: bool, exec: F) -> Result<Thought, Failure>
+#[allow(clippy::too_many_arguments)]
+async fn think<F, Fut>(ai: &Ollama, model: &Model, system: String, turns: &[(String, String, String)], question: &str, known: &[Call], now: bool, handover: bool, exec: F) -> Result<Thought, Failure>
 where
     F: Fn(Call) -> Fut,
     Fut: Future<Output = AppResult<Block>>,
@@ -243,7 +260,14 @@ where
     }
     messages.push(json!({ "role": "user", "content": question }));
 
-    let schema = tools::schema();
+    let mut schema = tools::schema();
+    if let (true, Some(list)) = (handover, schema.as_array_mut()) {
+        list.push(json!({ "type": "function", "function": {
+            "name": HANDOVER,
+            "description": "Passe la main à une IA plus puissante. Seulement si la question demande une analyse, des conseils ou des connaissances que les autres fonctions ne donnent pas. Jamais pour une question simple sur les données.",
+            "parameters": { "type": "object", "properties": {}, "required": [] }
+        }}));
+    }
     let (mut calls, mut blocks) = (vec![], vec![]);
     let mut pending: Vec<Call> = if now { known.to_vec() } else { vec![] };
     let mut corrected = false;
@@ -272,6 +296,14 @@ where
                 messages.push(json!({ "role": "user", "content": format!(
                     "Vérification automatique : ces nombres ne figurent pas dans les données : {}. Réécris ta réponse en n'utilisant que des nombres présents dans les données, recopiés tels quels, ou sans nombre.", bad.join(", ")) }));
                 continue;
+            }
+            if handover && reply.calls.iter().any(|c| c.name == HANDOVER) {
+                // Pulse comprend la question : on essaie d'abord avec ses données.
+                if calls.is_empty() && !known.is_empty() {
+                    pending = known.to_vec();
+                    continue;
+                }
+                return Err(Failure::TooHard { calls, blocks });
             }
             messages.push(reply.message);
             pending = reply.calls.into_iter().take(3).collect();
@@ -332,9 +364,10 @@ async fn answer(app: &AppHandle, question: &str) -> AppResult<(Answer, Vec<Call>
     let (last, turns) = {
         let t = st.turns.lock();
         let from = t.len().saturating_sub(REMEMBERED_TURNS);
-        (t.last().map(|t| t.calls.clone()).unwrap_or_default(), t[from..].iter().map(|t| (t.question.clone(), t.answer.clone(), t.data.clone())).collect::<Vec<_>>())
+        (t.last().map(|t| t.calls.clone()).unwrap_or_default(), t[from..].iter().map(|t| (t.question.clone(), t.answer.clone(), t.blocks.iter().map(Block::to_text).collect::<String>())).collect::<Vec<_>>())
     };
     let known = intent::guess(question, game.as_deref(), &last, Local::now().date_naive());
+    let backup = claude::ready(&app.state::<Db>());
 
     let reason = if game.is_some() {
         Err("Partie en cours : je réponds sans l'IA, pour laisser la carte graphique au jeu.".to_string())
@@ -346,15 +379,19 @@ async fn answer(app: &AppHandle, question: &str) -> AppResult<(Answer, Vec<Call>
         Ok(model) => {
             *st.warmed.lock() = Some(model.name.clone());
             let name = settings::get_raw(&app.state::<Db>(), "ui")?.and_then(|v| v["userName"].as_str().map(String::from)).unwrap_or_default();
-            let result = think(&st.ollama, &model, system_prompt(&name, Local::now()), &turns, question, &known, intent::is_brief(question), |c| consult(app, c)).await;
+            let result = think(&st.ollama, &model, system_prompt(&name, Local::now()), &turns, question, &known, intent::is_brief(question), backup, |c| consult(app, c)).await;
             match result {
-                Ok(t) => return Ok((Answer { text: t.text, by: "ai", note: None, blocks: t.blocks }, t.calls)),
+                Ok(t) => return Ok((Answer { text: t.text, by: "ai", suggest: unanswered(&t.blocks), blocks: t.blocks, ..Default::default() }, t.calls)),
                 Err(Failure::Unverified { calls, blocks }) if !blocks.is_empty() => {
                     let note = Some("La formulation de l'IA contenait des chiffres que je n'ai pas pu vérifier : voici ceux de Pulse.".into());
-                    return Ok((Answer { text: plain_answer(&blocks), by: "pulse", note, blocks }, calls));
+                    return Ok((Answer { text: plain_answer(&blocks), by: "pulse", note, blocks, suggest: true, ..Default::default() }, calls));
                 }
                 Err(Failure::Unverified { .. }) => {
-                    return Ok((Answer { text: "Je n'ai pas de source fiable pour répondre à cela, et je préfère ne pas inventer.".into(), by: "pulse", note: None, blocks: vec![] }, vec![]));
+                    return Ok((Answer { text: "Je n'ai pas de source fiable pour répondre à cela, et je préfère ne pas inventer.".into(), by: "pulse", suggest: true, ..Default::default() }, vec![]));
+                }
+                Err(Failure::TooHard { calls, blocks }) => {
+                    let text = "Cette question mérite mieux que moi. Je peux la confier à Claude : vous verrez d'abord exactement ce qui serait envoyé.";
+                    return Ok((Answer { text: text.into(), by: "pulse", suggest: true, blocks, ..Default::default() }, calls));
                 }
                 Err(Failure::Ollama(e)) => e,
             }
@@ -369,13 +406,31 @@ async fn answer(app: &AppHandle, question: &str) -> AppResult<(Answer, Vec<Call>
         } else {
             "Sans l'IA, je comprends les questions simples : l'actu de vos stats, vos ventes, vos dépenses, l'état du PC, vos parties ou votre agenda."
         };
-        return Ok((Answer { text: text.into(), by: "pulse", note: Some(note), blocks: vec![] }, vec![]));
+        return Ok((Answer { text: text.into(), by: "pulse", note: Some(note), suggest: true, ..Default::default() }, vec![]));
     }
     let mut blocks = vec![];
     for c in &known {
         blocks.push(consult(app, c.clone()).await?);
     }
-    Ok((Answer { text: plain_answer(&blocks), by: "pulse", note: Some(note), blocks }, known))
+    let suggest = unanswered(&blocks);
+    Ok((Answer { text: plain_answer(&blocks), by: "pulse", note: Some(note), blocks, suggest, ..Default::default() }, known))
+}
+
+/// Notes de jeu introuvables sur Steam : Claude peut chercher ailleurs.
+fn unanswered(blocks: &[Block]) -> bool {
+    blocks.iter().any(|b| b.title.starts_with(steam::TITLE) && b.excerpt.is_none())
+}
+
+fn remember(st: &JarvisState, turn: Turn) {
+    let mut turns = st.turns.lock();
+    // La réponse de Claude remplace celle de l'IA locale à la même question.
+    if turns.last().map(|t| t.question == turn.question).unwrap_or(false) {
+        turns.pop();
+    }
+    turns.push(turn);
+    let extra = turns.len().saturating_sub(REMEMBERED_TURNS);
+    turns.drain(..extra);
+    *st.last_used.lock() = Some(Instant::now());
 }
 
 // ---------------- Commandes ----------------
@@ -393,12 +448,7 @@ pub async fn jarvis_ask(app: AppHandle, question: String) -> AppResult<Option<An
         r = answer(&app, &question) => r?,
         _ = st.cancel.notified() => return Ok(None),
     };
-    let data = answer.blocks.iter().map(Block::to_text).collect::<String>();
-    let mut turns = st.turns.lock();
-    turns.push(Turn { question, answer: answer.text.clone(), calls, data });
-    let extra = turns.len().saturating_sub(REMEMBERED_TURNS);
-    turns.drain(..extra);
-    *st.last_used.lock() = Some(Instant::now());
+    remember(&st, Turn { question, answer: answer.text.clone(), calls, blocks: answer.blocks.clone() });
     Ok(Some(answer))
 }
 
@@ -412,7 +462,127 @@ pub fn jarvis_cancel(state: State<'_, JarvisState>) {
 pub fn jarvis_reset(state: State<'_, JarvisState>) {
     state.cancel.notify_waiters();
     state.turns.lock().clear();
+    *state.draft.lock() = None;
 }
+
+// ---------------- Claude ----------------
+
+/// Prépare l'envoi d'une question à Claude. Rien ne part : le brouillon est montré à l'utilisateur.
+#[tauri::command]
+pub async fn jarvis_claude_draft(app: AppHandle, question: String) -> AppResult<claude::Draft> {
+    let question = question.trim().chars().take(500).collect::<String>();
+    let st = app.state::<JarvisState>();
+    let db = app.state::<Db>();
+    if !claude::ready(&db) {
+        return Err(AppError::msg("Claude n'est pas activé : ajoutez votre clé dans Paramètres, Jarvis."));
+    }
+    let game = games::active(&app).map(|g| g.name);
+    let (same, last, before) = {
+        let t = st.turns.lock();
+        let i = t.iter().rposition(|t| t.question == question);
+        let before = match i {
+            Some(i) => i.checked_sub(1),
+            None => t.len().checked_sub(1),
+        };
+        (i.map(|i| t[i].blocks.clone()), t.last().map(|t| t.calls.clone()).unwrap_or_default(), before.map(|i| (t[i].question.clone(), t[i].answer.clone())))
+    };
+    // Les données déjà consultées pour cette question, sinon celles que Pulse devine.
+    let blocks = match same {
+        Some(b) => b,
+        None => {
+            let mut b = vec![];
+            for c in intent::guess(&question, game.as_deref(), &last, Local::now().date_naive()) {
+                b.push(tools::run(&app, &c).await?);
+            }
+            b
+        }
+    };
+    let public = |b: &Block| b.title.starts_with(steam::TITLE);
+    // Internet par défaut pour un jeu ou une question générale ; jamais d'office avec des données personnelles.
+    let web = blocks.iter().all(public);
+    let mut items: Vec<claude::Item> = blocks.iter().map(claude::Item::block).filter(|i| !i.lines.is_empty()).collect();
+    if let (Some(g), true) = (&game, items.is_empty()) {
+        items.push(claude::Item { title: "Contexte".into(), lines: vec![format!("Jeu en cours : {g}")], on: true });
+    }
+    if let Some((q, a)) = before {
+        let mut lines = vec![format!("Question : {q}")];
+        lines.extend(a.lines().map(|l| format!("Réponse : {l}")));
+        items.push(claude::Item { title: "Échange précédent".into(), lines, on: false });
+    }
+    let session = claude::begin(&db, &question, items, web);
+    let draft = session.draft.clone();
+    *st.draft.lock() = Some(session);
+    Ok(draft)
+}
+
+/// Accord donné : envoie le brouillon affiché, moins ce qui a été retiré.
+/// Renvoie une réponse (`answer`), une nouvelle demande d'accord (`draft`), ou `None` si annulé.
+#[tauri::command]
+pub async fn jarvis_claude_send(app: AppHandle, id: String, choices: Vec<claude::Choice>, web: bool) -> AppResult<Option<Value>> {
+    let st = app.state::<JarvisState>();
+    let db = app.state::<Db>();
+    if !claude::ready(&db) {
+        return Err(AppError::msg("Claude n'est pas activé."));
+    }
+    // Seul le brouillon affiché peut partir, et une seule fois.
+    let session = {
+        let mut d = st.draft.lock();
+        if d.as_ref().map(|s| s.draft.id != id).unwrap_or(true) {
+            return Err(AppError::msg("Cette demande a expiré : reposez la question."));
+        }
+        d.take().unwrap()
+    };
+    let question = session.draft.question.clone();
+    step(&app, if web || session.draft.web { "Claude cherche et réfléchit…" } else { "Claude réfléchit…" });
+    let client = claude::client()?;
+    let outcome = tokio::select! {
+        r = claude::send(&client, &db, session, &choices, web, |c| consult(&app, c)) => r?,
+        _ = st.cancel.notified() => return Ok(None),
+    };
+    Ok(Some(match outcome {
+        claude::Outcome::Consent(s) => {
+            let draft = s.draft.clone();
+            *st.draft.lock() = Some(*s);
+            json!({ "draft": draft })
+        }
+        claude::Outcome::Done(f) => {
+            let old = st.turns.lock().iter().rev().find(|t| t.question == question).map(|t| (t.calls.clone(), t.blocks.clone())).unwrap_or_default();
+            let (mut calls, mut blocks) = old;
+            calls.extend(f.calls);
+            blocks.extend(f.blocks);
+            let answer = Answer { text: f.text, by: "claude", note: f.note, blocks, suggest: false, sources: f.sources, cost: Some(f.cost) };
+            remember(&st, Turn { question, answer: answer.text.clone(), calls, blocks: answer.blocks.clone() });
+            json!({ "answer": answer })
+        }
+    }))
+}
+
+/// Refus : le brouillon est jeté.
+#[tauri::command]
+pub fn jarvis_claude_drop(state: State<'_, JarvisState>) {
+    *state.draft.lock() = None;
+}
+
+/// Range la clé dans le Gestionnaire d'identification Windows. Elle n'est jamais renvoyée à l'interface.
+#[tauri::command]
+pub async fn jarvis_claude_key(app: AppHandle, key: Option<String>) -> AppResult<()> {
+    match key {
+        Some(k) => claude::set_key(&k),
+        None => claude::delete_key(&app.state::<Db>()),
+    }
+}
+
+#[tauri::command]
+pub fn jarvis_claude_configure(db: State<'_, Db>, value: claude::Config) -> AppResult<()> {
+    claude::configure(&db, &value)
+}
+
+#[tauri::command]
+pub async fn jarvis_claude_test() -> AppResult<String> {
+    claude::test(&claude::client()?).await
+}
+
+// ---------------- Barre et réglages ----------------
 
 #[tauri::command]
 pub fn jarvis_open(app: AppHandle) {
@@ -432,19 +602,21 @@ pub fn jarvis_resize(app: AppHandle, height: f64) {
 /// Ce que la barre affiche à l'ouverture.
 #[tauri::command]
 pub fn jarvis_context(app: AppHandle) -> Value {
-    json!({ "game": games::active(&app).map(|g| g.name) })
+    json!({ "game": games::active(&app).map(|g| g.name), "claude": claude::ready(&app.state::<Db>()) })
 }
 
 #[tauri::command]
 pub async fn jarvis_status(app: AppHandle) -> AppResult<Value> {
     let st = app.state::<JarvisState>();
-    let config = config(&app.state::<Db>());
+    let db = app.state::<Db>();
+    let config = config(&db);
     let version = st.ollama.version().await.ok();
     let models = if version.is_some() { st.ollama.models().await.unwrap_or_default() } else { vec![] };
     let used = ollama::choose(&models, &config.model).map(|m| m.name.clone());
     let shortcut_error = st.shortcut_error.lock().clone();
     Ok(json!({
         "config": config,
+        "claude": { "config": claude::config(&db), "hasKey": claude::has_key(), "spent": claude::spent(&db) as f64 / 1e6 },
         "shortcutError": shortcut_error,
         "version": version,
         "models": models,
@@ -488,7 +660,7 @@ pub async fn jarvis_test(app: AppHandle) -> AppResult<Value> {
     st.ollama.warm(&model.name).await?;
     let (load, t0) = (load.elapsed(), Instant::now());
     let call = Call::new("finances", json!({ "periode": "ce_mois", "categorie": "restaurants" }));
-    let r = think(&st.ollama, &model, system_prompt("", Local::now()), &[], "Combien ai-je dépensé en restaurants ce mois-ci ?", std::slice::from_ref(&call), false, |_| {
+    let r = think(&st.ollama, &model, system_prompt("", Local::now()), &[], "Combien ai-je dépensé en restaurants ce mois-ci ?", std::slice::from_ref(&call), false, false, |_| {
         let b = block.clone();
         async move { Ok(b) }
     })
@@ -497,7 +669,7 @@ pub async fn jarvis_test(app: AppHandle) -> AppResult<Value> {
     let gpu = st.ollama.loaded().await.ok().and_then(|l| l.into_iter().find(|(n, _)| *n == model.name)).map(|(_, g)| g);
     match r {
         Ok(t) => Ok(json!({ "model": model.name, "loadSeconds": load.as_secs_f64(), "seconds": seconds, "gpu": gpu, "answer": t.text, "ok": check::has_number(&t.text) })),
-        Err(Failure::Unverified { .. }) => Ok(json!({ "model": model.name, "loadSeconds": load.as_secs_f64(), "seconds": seconds, "gpu": gpu, "answer": null, "ok": false })),
+        Err(Failure::Unverified { .. } | Failure::TooHard { .. }) => Ok(json!({ "model": model.name, "loadSeconds": load.as_secs_f64(), "seconds": seconds, "gpu": gpu, "answer": null, "ok": false })),
         Err(Failure::Ollama(e)) => Err(AppError::msg(e)),
     }
 }
@@ -571,7 +743,7 @@ mod tests {
     }
     async fn ask(replies: Vec<Value>, known: &[Call], now: bool) -> (Result<Thought, Failure>, Vec<Value>) {
         let (ai, seen) = fake(replies).await;
-        let r = think(&ai, &model(), "Règles\nNous sommes le 22 décembre 2026".into(), &[], "Combien en restaurants ?", known, now, data).await;
+        let r = think(&ai, &model(), "Règles\nNous sommes le 22 décembre 2026".into(), &[], "Combien en restaurants ?", known, now, true, data).await;
         let seen = seen.lock().clone();
         (r, seen)
     }
@@ -585,7 +757,7 @@ mod tests {
         let t = r.ok().unwrap();
         assert_eq!((t.text.as_str(), t.calls, t.blocks.len()), ("74,50 €, bon appétit.", vec![call()], 1));
         assert_eq!(seen[0]["think"], false);
-        assert_eq!(seen[0]["tools"].as_array().unwrap().len(), tools::TOOLS.len());
+        assert_eq!(seen[0]["tools"].as_array().unwrap().len(), tools::TOOLS.len() + 1, "les consultations, plus le renfort");
         let last = seen[1]["messages"].as_array().unwrap().last().unwrap().clone();
         assert!(last["role"] == "tool" && last["content"].as_str().unwrap().contains("74,50"));
     }
@@ -616,10 +788,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn hands_over_hard_questions() {
+        let (r, _) = ask(vec![asks("renfort", json!({}))], &[], false).await;
+        assert!(matches!(r, Err(Failure::TooHard { blocks, .. }) if blocks.is_empty()));
+        // Question comprise par Pulse : les données d'abord, le renfort ensuite seulement.
+        let (r, _) = ask(vec![asks("renfort", json!({})), says("74,50 €.")], &[call()], false).await;
+        assert_eq!(r.ok().unwrap().text, "74,50 €.");
+    }
+
+    #[tokio::test]
     async fn stops_when_the_model_loops() {
         let (r, _) = ask((0..6).map(|_| asks("finances", json!({}))).chain([says(""), says("")]).collect(), &[], false).await;
         assert!(matches!(r, Err(Failure::Unverified { blocks, .. }) if blocks.len() == 1));
-        let r = think(&Ollama::new("http://127.0.0.1:9"), &model(), "x".into(), &[], "?", &[], false, data).await;
+        let r = think(&Ollama::new("http://127.0.0.1:9"), &model(), "x".into(), &[], "?", &[], false, false, data).await;
         assert!(matches!(r, Err(Failure::Ollama(_))));
     }
 

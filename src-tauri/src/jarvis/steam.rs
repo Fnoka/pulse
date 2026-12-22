@@ -7,6 +7,8 @@ use serde::Deserialize;
 use std::path::Path;
 use tauri::{AppHandle, Manager};
 
+/// Début du titre de toutes ces consultations.
+pub const TITLE: &str = "Notes de mise à jour";
 const NEWS: &str = "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/";
 const SEARCH: &str = "https://store.steampowered.com/api/storesearch/";
 const MAX_EXCERPT: usize = 1400;
@@ -213,7 +215,7 @@ fn cut(lines: &[&str]) -> String {
 }
 
 fn answer(game: &str, news: &[News], subject: Option<&str>) -> Block {
-    let title = format!("Notes de mise à jour, {game}");
+    let title = format!("{TITLE}, {game}");
     let patches: Vec<&News> = news.iter().filter(|n| is_patch(n)).collect();
     let when = |n: &News| DateTime::from_timestamp(n.date, 0).map(|d| date(d.with_timezone(&Local).date_naive())).unwrap_or_default();
     let Some(latest) = patches.first() else {
@@ -247,9 +249,9 @@ pub async fn patch_notes(app: &AppHandle, game: Option<String>, subject: Option<
     let recent = games::active(app).or(games::between(&app.state::<Db>(), 0, i64::MAX)?.into_iter().next());
     let known = recent.filter(|s| game.as_ref().map(|g| norm(&s.name).contains(&norm(g)) || norm(g).contains(&norm(&s.name))).unwrap_or(true));
     let Some(name) = known.as_ref().map(|s| s.name.clone()).or(game) else {
-        return Ok(Block::missing("Notes de mise à jour", "De quel jeu parlez-vous ? Je n'ai encore enregistré aucune partie."));
+        return Ok(Block::missing(TITLE, "De quel jeu parlez-vous ? Je n'ai encore enregistré aucune partie."));
     };
-    let title = format!("Notes de mise à jour, {name}");
+    let title = format!("{TITLE}, {name}");
     let found = match known.and_then(|s| installed(&s.path)) {
         Some(f) => Ok(Some(f)),
         None => search(&name).await,

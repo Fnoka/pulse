@@ -134,12 +134,28 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "settings_get": return (mem[a.key] ?? null) as T;
     case "settings_set": mem[a.key] = a.value; return null as T;
     case "system_snapshot": return snapshot() as T;
-    case "jarvis_context": return { game: new URLSearchParams(location.search).has("jeu") ? "Marvel Rivals" : null } as T;
+    case "jarvis_context": return { game: new URLSearchParams(location.search).has("jeu") ? "Marvel Rivals" : null, claude: true } as T;
     case "jarvis_status": return {
       config: (mem.jarvis ??= { enabled: true, shortcut: "Alt+J", model: "" }), shortcutError: null, version: "0.9.2",
+      claude: (mem.claude ??= { config: { enabled: false, cap: 5 }, hasKey: false, spent: 0.42 }),
       models: [{ name: "qwen3:8b", size: 5.2e9, tools: true, thinking: true }], used: "qwen3:8b",
       suggested: [{ name: "qwen3:8b", hint: "5,2 Go, le plus fiable" }, { name: "qwen3:4b", hint: "2,5 Go, plus rapide et plus léger" }],
     } as T;
+    case "jarvis_claude_key": mem.claude = { config: { enabled: false, cap: 5 }, hasKey: !!a.key, spent: 0.42 }; return null as T;
+    case "jarvis_claude_configure": (mem.claude as any).config = a.value; return null as T;
+    case "jarvis_claude_test": return "Claude Opus 5.6" as T;
+    case "jarvis_claude_draft": return {
+      id: "d1", question: a.question, system: "Tu es Jarvis, l'assistant de Pulse…", web: false, followUp: false, estimate: 0.03, remaining: 4.58,
+      items: [
+        { title: "Finances, ce mois-ci", on: true, lines: ["Ce mois-ci : 1 078,59 € de dépenses et 2 450,00 € de revenus.", "- Dépenses « Restaurants » : 74,50 €", "- Dépenses « Abonnements » : 96,00 €", "- Solde actuel : 8 517,61 €"] },
+        { title: "Échange précédent", on: false, lines: ["Question : Combien en restaurants ?", "Réponse : 74,50 €"] },
+      ],
+    } as T;
+    case "jarvis_claude_send": {
+      await new Promise((r) => setTimeout(r, 800));
+      if (a.id === "d1") return { draft: { id: "d2", question: "", system: "", web: false, followUp: true, estimate: 0.03, remaining: 4.55, items: [{ title: "Finances, cette année", on: true, lines: ["Cette année : 13 420,00 € de dépenses.", "- Dépenses « Abonnements » : 1 152,00 €"] }] } } as T;
+      return { answer: { text: "Commencez par les abonnements : 96,00 € par mois, 1 152,00 € cette année. C'est la dépense la plus facile à réduire, car elle repart toute seule chaque mois, sans vous demander votre avis.", by: "claude", note: null, blocks: [], suggest: false, sources: [{ title: "Exemple de source", url: "https://example.com" }], cost: 0.041 } } as T;
+    }
     case "jarvis_configure": mem.jarvis = a.value; return null as T;
     case "jarvis_test":
       await new Promise((r) => setTimeout(r, 900));
@@ -147,15 +163,18 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "jarvis_ask": {
       await new Promise((r) => setTimeout(r, 700));
       const block = (title: string, lines: [string, string][], more = {}) => ({ title, headline: "", lines: lines.map(([label, value]) => ({ label, value })), alerts: [], excerpt: null, link: null, ...more });
+      const base = { suggest: false, sources: [], cost: null };
       if (/buff|nerf/i.test(a.question))
-        return {
+        return { ...base,
           text: "Dernière mention de « Hela » dans Marvel Rivals : « Version 5.5 Patch Notes », du 18 décembre.", by: "pulse",
           note: "Partie en cours : je réponds sans l'IA, pour laisser la carte graphique au jeu.",
           blocks: [block("Notes de mise à jour, Marvel Rivals", [], { excerpt: "Hela\n- Damage reduced from 75 to 70.\n- Range increased to 40m.", link: "https://store.steampowered.com/" })],
         } as T;
       if (/restaurant/i.test(a.question))
-        return { text: "74,50 € en restaurants ce mois-ci, en 2 opérations : 24,50 € de plus que le mois dernier à la même date. Votre budget de 60,00 € n'y a pas survécu.", by: "ai", note: null, blocks: [block("Finances, ce mois-ci", [["Dépensé", "74,50 €"], ["Le mois dernier à la même date", "50,00 €"], ["Écart", "+24,50 € (+49,0 %)"], ["20 décembre, Sushi", "32,00 €"]], { alerts: ["Le budget Restaurants est dépassé de 14,50 €."] })] } as T;
-      return { text: "Votre boutique a réalisé 1 240,50 € ce mois-ci en 18 commandes, et vos dépenses atteignent 1 078,59 €. Depuis hier soir : 2 nouvelles commandes, pour 84,00 €. À surveiller : le budget Restaurants est dépassé, et un point fournisseur vous attend à 14:00.", by: "ai", note: null, blocks: [block("Résumé", [["Chiffre d'affaires du mois", "1 240,50 €"], ["Commandes du mois", "18"], ["Dépenses du mois", "1 078,59 €"], ["PC", "processeur à 12 %, carte graphique à 4 %, mémoire à 44 %"]], { alerts: ["Budget Restaurants dépassé : 74,50 € sur 60,00 €."] })] } as T;
+        return { ...base, text: "74,50 € en restaurants ce mois-ci, en 2 opérations : 24,50 € de plus que le mois dernier à la même date. Votre budget de 60,00 € n'y a pas survécu.", by: "ai", note: null, blocks: [block("Finances, ce mois-ci", [["Dépensé", "74,50 €"], ["Le mois dernier à la même date", "50,00 €"], ["Écart", "+24,50 € (+49,0 %)"], ["20 décembre, Sushi", "32,00 €"]], { alerts: ["Le budget Restaurants est dépassé de 14,50 €."] })] } as T;
+      if (/conomiser/i.test(a.question))
+        return { ...base, suggest: true, text: "Cette question mérite mieux que moi. Je peux la confier à Claude : vous verrez d'abord exactement ce qui serait envoyé.", by: "pulse", note: null, blocks: [] } as T;
+      return { ...base, text: "Votre boutique a réalisé 1 240,50 € ce mois-ci en 18 commandes, et vos dépenses atteignent 1 078,59 €. Depuis hier soir : 2 nouvelles commandes, pour 84,00 €. À surveiller : le budget Restaurants est dépassé, et un point fournisseur vous attend à 14:00.", by: "ai", note: null, blocks: [block("Résumé", [["Chiffre d'affaires du mois", "1 240,50 €"], ["Commandes du mois", "18"], ["Dépenses du mois", "1 078,59 €"], ["PC", "processeur à 12 %, carte graphique à 4 %, mémoire à 44 %"]], { alerts: ["Budget Restaurants dépassé : 74,50 € sur 60,00 €."] })] } as T;
     }
     case "apps_top": {
       const top = (f: (x: AppUsage) => number) => [...apps].filter((x) => f(x) > 0).sort((x, y) => f(y) - f(x)).slice(0, 5);

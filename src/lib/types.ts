@@ -94,13 +94,30 @@ export interface JarvisBlock {
 }
 export interface JarvisAnswer {
   text: string;
-  /** ai : rédigé par l'IA locale et vérifié ; pulse : écrit par Pulse */
-  by: "ai" | "pulse";
+  /** ai : rédigé par l'IA locale et vérifié ; pulse : écrit par Pulse ; claude : renfort */
+  by: "ai" | "pulse" | "claude";
   note: string | null;
   blocks: JarvisBlock[];
+  /** la question dépasse l'IA locale */
+  suggest: boolean;
+  sources: { title: string; url: string }[];
+  /** dollars */
+  cost: number | null;
+}
+/** Ce qui partirait chez Claude, montré avant chaque envoi. */
+export interface ClaudeDraft {
+  id: string;
+  question: string;
+  system: string;
+  items: { title: string; lines: string[]; on: boolean }[];
+  web: boolean;
+  followUp: boolean;
+  estimate: number;
+  remaining: number;
 }
 export interface JarvisStatus {
   config: { enabled: boolean; shortcut: string; model: string };
+  claude: { config: { enabled: boolean; cap: number }; hasKey: boolean; spent: number };
   shortcutError: string | null;
   version: string | null;
   models: { name: string; size: number; tools: boolean; thinking: boolean }[];
