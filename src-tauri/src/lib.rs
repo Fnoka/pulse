@@ -122,6 +122,21 @@ fn announce_update(app: &AppHandle) {
     let _ = settings::set_raw(&db, "app.lastVersion", &serde_json::json!(current));
 }
 
+/// Écrit les erreurs internes dans « erreurs.txt », à côté de la base : elles restent sur ce PC.
+fn keep_errors(dir: &std::path::Path) {
+    use std::io::Write;
+    let file = dir.join("erreurs.txt");
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        // Repart de zéro au-delà de 200 Ko.
+        let big = std::fs::metadata(&file).map(|m| m.len() > 200_000).unwrap_or(false);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).write(true).append(!big).truncate(big).open(&file) {
+            let _ = writeln!(f, "{} | {} | {info}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), env!("CARGO_PKG_VERSION"));
+        }
+        before(info);
+    }));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Lancement automatique avec Windows (« --minimized » : ancienne inscription, avant la 0.3.2).
@@ -145,6 +160,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let dir = app.path().app_data_dir()?;
+            keep_errors(&dir);
             let database = db::Db::open(&dir.join("pulse.db")).map_err(|e| e.to_string())?;
             app.manage(database);
             app.manage(system::SystemState::new());

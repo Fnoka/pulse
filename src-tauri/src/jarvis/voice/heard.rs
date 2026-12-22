@@ -85,12 +85,18 @@ fn names(text: &str, known: &[String]) -> String {
     words.join(" ")
 }
 
+/// « 20 et 1 décembre » : vingt et un, écrit en deux fois.
+fn numbers(t: &str) -> String {
+    static SPLIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([2-6])0 et 1\b").expect("motif valide"));
+    SPLIT.replace_all(t, "${1}1").into_owned()
+}
+
 pub fn correct(text: &str, known: &[String]) -> String {
     let mut t = text.trim().to_string();
     for (r, to) in FIXES.iter() {
         t = r.replace_all(&t, *to).into_owned();
     }
-    let t = names(&t, known);
+    let t = names(&numbers(&t), known);
     let mut c = t.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
@@ -98,6 +104,12 @@ pub fn correct(text: &str, known: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joins_split_numbers() {
+        assert_eq!(correct("la dernière date du 20 et 1 décembre", &[]), "La dernière date du 21 décembre");
+        assert_eq!(correct("entre 20 et 12 euros", &[]), "Entre 20 et 12 euros");
+    }
 
     #[test]
     fn recognises_the_wake_phrase() {

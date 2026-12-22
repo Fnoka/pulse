@@ -1072,4 +1072,22 @@ mod tests {
         }
         assert_eq!(f("x", json!({"action": "deplacer_evenement", "nom": "dentiste"})), None);
     }
+
+    /// Phrases au hasard, accents et symboles compris : aucune ne doit provoquer d'erreur interne.
+    #[test]
+    fn survives_any_sentence() {
+        const W: &[&str] = &["ouvre", "Ouvre-moi", "lance", "éteins", "ÉTEINS", "mets", "va", "sur", "le", "site", "l'", "d’", "«", "»", "İstanbul", "ß", "œuf", "👾", "…", "%", "€", "25", "1 000,50", "99999999999999999999", "à", "15h", "h", ":", ",", "demain", "hier", "31", "février", "32/13", "dépense", "Sushi", "et", "puis", "budget", "volume", "son", "cherche", "internet", "youtube", "jouer", "à", "Hades", "II", "-", "--", "point", "fr", "/", "\\", "\u{a0}", "\u{301}", "supprime", "décale", "de", "moins", "rendez-vous", "annule", "oui", "Jarvis", "?", "."];
+        let mut seed = 7u64;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % n
+        };
+        let today = NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
+        for _ in 0..6000 {
+            let q = (0..next(9)).map(|_| W[next(W.len())]).collect::<Vec<_>>().join(if next(4) == 0 { "" } else { " " });
+            let _ = (parse(&q, today), wants_action(&q), consent(&q));
+            let _ = (crate::launcher::page(&q, &[]), crate::jarvis::voice::heard::correct(&q, &["Marvel Rivals".into()]), crate::jarvis::voice::heard::after_wake(&q));
+            let _ = crate::jarvis::intent::guess(&q, Some("Hades II"), &[], today);
+        }
+    }
 }

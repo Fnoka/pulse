@@ -78,7 +78,8 @@ keyring = { version = "3", features = ["sync-secret-service"] }
 codegen-units = 1
 lto = true
 opt-level = "s"
-panic = "abort"
+# Une erreur dans une tâche de fond n'arrête que cette tâche, pas l'application.
+panic = "unwind"
 strip = true
 
 [dev-dependencies]

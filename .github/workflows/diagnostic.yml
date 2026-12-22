@@ -1,43 +1,70 @@
-name: Diagnostic
+name: Application réelle
+
+# Lance l'application complète sur un vrai Windows, avec une carte son virtuelle.
 on:
   push:
     branches: ["claude/**"]
-    paths: [".github/workflows/diagnostic.yml"]
 permissions:
   contents: read
+concurrency:
+  group: reelle-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  installee:
+  essai:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [ancienne, nouvelle]
+    name: ${{ matrix.version }}
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
         with:
           path: voix
           key: voix-parakeet-v3-supertonic-3
-      - name: Installer la 1.0.0 publiée et la piloter
+      - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a
+      - name: Installer la 1.0.0 publiée
+        if: matrix.version == 'ancienne'
         shell: pwsh
         run: |
-          $dumps = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps"
-          New-Item $dumps -Force | Out-Null
-          Set-ItemProperty $dumps DumpType 1 -Type DWord
           Invoke-WebRequest https://github.com/hidzaoihgfr/pulse/releases/download/v1.0.0/Pulse_1.0.0_x64-setup.exe -OutFile setup.exe
           Start-Process .\setup.exe -ArgumentList '/S' -Wait
-          $exe = Get-ChildItem $env:LOCALAPPDATA -Recurse -Filter pulse.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
-          echo "installée : $exe"
+          "EXE=$env:LOCALAPPDATA\Pulse\pulse.exe" >> $env:GITHUB_ENV
+      - uses: actions/setup-node@v4
+        if: matrix.version == 'nouvelle'
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.version == 'nouvelle'
+      - uses: Swatinem/rust-cache@v2
+        if: matrix.version == 'nouvelle'
+        with:
+          workspaces: src-tauri -> target
+      - name: Construire cette version
+        if: matrix.version == 'nouvelle'
+        shell: pwsh
+        run: |
+          npm ci
+          npm run build
+          cd src-tauri
+          cargo build --release --locked --features tauri/custom-protocol
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "EXE=$env:GITHUB_WORKSPACE\src-tauri\target\release\pulse.exe" >> $env:GITHUB_ENV
+      - name: Piloter l'application
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_SoundDevice | ForEach-Object { "son : $($_.Name) $($_.Status)" }
           $voix = "$env:LOCALAPPDATA\app.pulse.dashboard\voix"
           New-Item -ItemType Directory -Force $voix | Out-Null
           if (Test-Path voix) { Copy-Item voix\* $voix -Recurse }
-          npm install --no-save --prefix .github/essai playwright-core 2>&1 | Select-Object -Last 1
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
-          $env:RUST_BACKTRACE = "1"
-          $reg = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
-          New-Item $reg -Force | Out-Null
-          Set-ItemProperty $reg "pulse.exe" "--remote-debugging-port=9222 --remote-allow-origins=*"
-          Start-Process $exe -RedirectStandardError err.txt -RedirectStandardOutput out.txt
-          node .github/essai/pilote.mjs
+          npm install --no-save --no-package-lock --prefix .github/essai playwright-core 2>&1 | Select-Object -Last 1
+          node .github/essai/pilote.mjs $env:EXE ${{ matrix.version }}
           $code = $LASTEXITCODE
           echo "--- sortie d'erreur"; Get-Content err.txt -Tail 40
+          echo "--- erreurs gardées"; Get-Content "$env:APPDATA\app.pulse.dashboard\erreurs.txt" -ErrorAction SilentlyContinue
           echo "--- journal de Windows"
-          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error','Windows Error Reporting'} -MaxEvents 6 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'pulse' } | ForEach-Object { $_.Message }
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error','Windows Error Reporting'} -MaxEvents 8 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'pulse' } | ForEach-Object { $_.Message }
           exit $code

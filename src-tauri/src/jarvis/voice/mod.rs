@@ -5,7 +5,7 @@
 //! chemin qu'une question tapée : la barre l'affiche et appelle `jarvis_ask`.
 mod audio;
 mod engine;
-mod heard;
+pub(crate) mod heard;
 mod models;
 mod online;
 mod spoken;

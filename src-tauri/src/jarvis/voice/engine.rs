@@ -144,7 +144,7 @@ mod tests {
             let ok = (0..3).any(|_| {
                 let mut back = String::new();
                 for s in spoken::sentences(text) {
-                    back += &ears.hear(&mouth.say(&spoken::spoken(&s), 6, 1.0).unwrap());
+                    back += &heard::correct(&ears.hear(&mouth.say(&spoken::spoken(&s), 6, 1.0).unwrap()), &[]);
                 }
                 println!("{text}\n   -> {back}");
                 let got = norm(&back).replace(['\u{a0}', '\u{202f}'], " ").replace(" h ", "h").replace("€", "").replace(':', "h");
