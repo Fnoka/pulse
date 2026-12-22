@@ -71,3 +71,47 @@ pub async fn say(url: &str, key: &str, voice: &str, text: &str, speed: f32) -> A
     let samples = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
     Ok(Sound { samples, rate: RATE })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Répond une fois et renvoie la requête reçue.
+    async fn serve(status: &str, body: Vec<u8>) -> (String, tokio::task::JoinHandle<String>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let status = status.to_string();
+        let h = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = vec![0u8; 16_384];
+            let mut n = s.read(&mut buf).await.unwrap();
+            if buf.starts_with(b"POST") && !buf[..n].ends_with(b"}") {
+                n += s.read(&mut buf[n..]).await.unwrap();
+            }
+            let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            s.write_all(head.as_bytes()).await.unwrap();
+            s.write_all(&body).await.unwrap();
+            String::from_utf8_lossy(&buf[..n]).to_string()
+        });
+        (url, h)
+    }
+
+    #[tokio::test]
+    async fn talks_to_the_service() {
+        let (url, h) = serve("200 OK", br#"{"voices":[{"voice_id":"abc","name":"Essai"},{"name":"incomplet"}]}"#.to_vec()).await;
+        assert_eq!(voices(&url, "cle").await.unwrap(), [Voice { id: "abc".into(), name: "Essai".into() }]);
+        assert!(h.await.unwrap().contains("xi-api-key: cle"));
+
+        let (url, h) = serve("200 OK", [16384i16.to_le_bytes(), (-32768i16).to_le_bytes()].concat()).await;
+        let s = say(&url, "cle", "abc", "bonjour", 2.0).await.unwrap();
+        assert_eq!((s.samples, s.rate), (vec![0.5, -1.0], RATE));
+        let sent = h.await.unwrap();
+        assert!(sent.starts_with("POST /v1/text-to-speech/abc?output_format=pcm_24000") && sent.contains("bonjour") && sent.contains("1.2"), "{sent}");
+
+        let (url, _h) = serve("401 Unauthorized", vec![]).await;
+        assert!(say(&url, "cle", "abc", "x", 1.0).await.err().unwrap().to_string().contains("refuse la clé"));
+        // Identifiant douteux : rien n'est envoyé.
+        assert!(say("http://127.0.0.1:9", "cle", "../autre", "x", 1.0).await.err().unwrap().to_string().contains("Choisissez une voix"));
+    }
+}

@@ -142,19 +142,13 @@ pub fn release_escape(app: &AppHandle) {
 }
 
 /// Raccourcis globaux : celui de Jarvis (appui court ou maintenu), et Échap quand il parle.
+/// Le système appelle cette fonction depuis le fil qui gère les raccourcis : y poser ou retirer un
+/// raccourci le bloquerait sur lui-même. Tout est donc traité ailleurs, dans l'ordre.
 pub fn on_shortcut(app: &AppHandle, s: &Shortcut, state: ShortcutState) {
-    let pressed = state == ShortcutState::Pressed;
-    if s.key == Code::Escape && s.mods.is_empty() {
-        if pressed {
-            // Hors du gestionnaire : il ne peut pas retirer un raccourci pendant qu'il en traite un.
-            let app = app.clone();
-            std::thread::spawn(move || super::voice::hush(&app));
-        }
-    } else if pressed {
-        super::voice::key_down(app);
-    } else {
-        super::voice::key_up(app);
-    }
+    app.state::<super::voice::VoiceState>().key(super::voice::Key {
+        escape: s.key == Code::Escape && s.mods.is_empty(),
+        pressed: state == ShortcutState::Pressed,
+    });
 }
 
 /// Remplace le raccourci actif. En cas d'échec, l'ancien est remis.

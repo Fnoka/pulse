@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -66,7 +67,14 @@ impl Config {
     }
 }
 
+/// Touche d'un raccourci global.
+pub struct Key {
+    pub escape: bool,
+    pub pressed: bool,
+}
+
 pub struct VoiceState {
+    keys: Mutex<Option<Sender<Key>>>,
     ears: Mutex<Option<Arc<Ears>>>,
     mouth: Mutex<Option<Arc<Mouth>>>,
     used: Mutex<Instant>,
@@ -84,11 +92,14 @@ pub struct VoiceState {
     /// Numéro de la lecture en cours.
     speech: AtomicU64,
     installing: AtomicBool,
+    /// Échap pendant la réflexion : la réponse à venir s'affichera sans être lue.
+    quiet: AtomicBool,
 }
 
 impl VoiceState {
     pub fn new() -> Self {
         VoiceState {
+            keys: Mutex::new(None),
             ears: Mutex::new(None),
             mouth: Mutex::new(None),
             used: Mutex::new(Instant::now()),
@@ -101,6 +112,13 @@ impl VoiceState {
             player: Mutex::new(None),
             speech: AtomicU64::new(0),
             installing: AtomicBool::new(false),
+            quiet: AtomicBool::new(false),
+        }
+    }
+
+    pub fn key(&self, k: Key) {
+        if let Some(tx) = self.keys.lock().as_ref() {
+            let _ = tx.send(k);
         }
     }
 }
@@ -122,8 +140,21 @@ fn emit(app: &AppHandle, state: &str, detail: Value) {
     let _ = app.emit("voice://state", json!({ "state": state, "detail": detail }));
 }
 
-/// Libère les modèles inutilisés.
+/// Traite les raccourcis dans l'ordre, et libère les modèles inutilisés.
 pub fn start(app: &AppHandle) {
+    let (tx, rx) = channel::<Key>();
+    *app.state::<VoiceState>().keys.lock() = Some(tx);
+    let keys = app.clone();
+    std::thread::spawn(move || {
+        for k in rx {
+            match k {
+                Key { escape: true, pressed: true } => escape(&keys),
+                Key { escape: true, .. } => {}
+                Key { pressed: true, .. } => key_down(&keys),
+                _ => key_up(&keys),
+            }
+        }
+    });
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -167,7 +198,7 @@ fn duck(app: &AppHandle, on: bool) {
 // ---------------- Raccourci ----------------
 
 /// Touche enfoncée.
-pub fn key_down(app: &AppHandle) {
+fn key_down(app: &AppHandle) {
     let st = app.state::<VoiceState>();
     if st.down.swap(true, Ordering::Relaxed) {
         return;
@@ -187,6 +218,7 @@ pub fn key_down(app: &AppHandle) {
             return;
         }
         st.held.store(true, Ordering::Relaxed);
+        st.quiet.store(false, Ordering::Relaxed);
         window::open_quiet(&app);
         if !installed(&app) {
             return emit(&app, "error", json!("La voix n'est pas encore installée. Ouvrez Paramètres, Voix dans Pulse."));
@@ -228,7 +260,7 @@ fn listen(app: &AppHandle, id: u64) {
 }
 
 /// Touche relâchée.
-pub fn key_up(app: &AppHandle) {
+fn key_up(app: &AppHandle) {
     let st = app.state::<VoiceState>();
     if !st.down.swap(false, Ordering::Relaxed) {
         return;
@@ -268,10 +300,12 @@ fn understand(app: &AppHandle) {
                 if !reply {
                     duck(&app, false);
                 } else {
+                    window::grab_escape(&app);
                     // Sans réponse vocale sous 20 s, la musique reprend son volume.
                     std::thread::sleep(Duration::from_secs(20));
                     let st = app.state::<VoiceState>();
                     if st.player.lock().is_none() && st.recorder.lock().is_none() {
+                        window::release_escape(&app);
                         duck(&app, false);
                     }
                 }
@@ -291,7 +325,7 @@ fn hear(app: &AppHandle, sound: &Sound) -> AppResult<String> {
 // ---------------- Réponse vocale ----------------
 
 /// Fait taire Jarvis. Renvoie `true` s'il parlait.
-pub fn hush(app: &AppHandle) -> bool {
+fn hush(app: &AppHandle) -> bool {
     let st = app.state::<VoiceState>();
     st.speech.fetch_add(1, Ordering::Relaxed);
     let player = st.player.lock().take();
@@ -305,6 +339,15 @@ pub fn hush(app: &AppHandle) -> bool {
         emit(app, "idle", Value::Null);
     }
     speaking
+}
+
+/// Échap : silence maintenant, et pour la réponse en préparation.
+fn escape(app: &AppHandle) {
+    app.state::<VoiceState>().quiet.store(true, Ordering::Relaxed);
+    if !hush(app) {
+        window::release_escape(app);
+        duck(app, false);
+    }
 }
 
 /// Lit un texte, phrase par phrase. Un nouvel appel, Échap ou le raccourci l'interrompt.
@@ -373,13 +416,20 @@ pub fn voice_take(state: State<'_, VoiceState>) -> Option<String> {
 #[tauri::command]
 pub async fn voice_speak(app: AppHandle, text: String) -> AppResult<()> {
     let c = config(&app);
-    if !c.enabled || !c.reply {
+    let st = app.state::<VoiceState>();
+    // Une nouvelle question est en train d'être posée : on ne parle pas par-dessus.
+    if st.down.load(Ordering::Relaxed) || st.recorder.lock().is_some() {
+        return Ok(());
+    }
+    if !c.enabled || !c.reply || st.quiet.load(Ordering::Relaxed) {
+        window::release_escape(&app);
         duck(&app, false);
         return Ok(());
     }
     let r = say(&app, &text, &c).await;
     if r.is_err() {
         hush(&app);
+        window::release_escape(&app);
         duck(&app, false);
     }
     r
