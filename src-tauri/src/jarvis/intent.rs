@@ -153,6 +153,44 @@ const PATCH: &[&str] = &[
     "patch-note", "patch-notes", "notes de mise a jour", "notes de version", "note de mise a jour",
 ];
 
+/// Ce que demande une question d'argent, quand ce n'est pas la vue d'ensemble.
+fn money_topic(p: &str) -> Option<&'static str> {
+    // L'ordre compte : « mon solde d'épargne » parle d'épargne.
+    const TOPICS: &[(&str, &[&str])] = &[
+        ("epargne", &["epargne", "epargner", "economies", "livret", "mis de cote", "mettre de cote"]),
+        ("budgets", &["budget", "budgets"]),
+        ("depenses", &["depense", "depenses", "depenser", "coute", "paye", "payes"]),
+        ("revenus", &["revenu", "revenus", "salaire", "gagne", "touche", "recu combien"]),
+        ("solde", &["solde", "compte", "bancaire", "banque", "argent"]),
+    ];
+    TOPICS.iter().find(|(_, k)| has(p, k)).map(|(t, _)| *t)
+}
+
+/// Détail demandé dans une consultation plus large : mots de la question → débuts des lignes utiles.
+/// Sans IA, la réponse cite ces lignes plutôt que le résumé général.
+const DETAILS: &[(&str, &[&str], &[&str])] = &[
+    ("Ventes", &["panier moyen"], &["Panier moyen"]),
+    ("Ventes", &["visiteur", "visiteurs", "visites", "trafic"], &["Visiteurs", "Taux de conversion"]),
+    ("Ventes", &["conversion"], &["Taux de conversion"]),
+    ("Ventes", &["remboursement", "remboursements", "rembourse"], &["Remboursements"]),
+    ("Ventes", &["abandonne", "abandonnes"], &["Paniers abandonnés"]),
+    ("Ventes", &["produit", "produits", "meilleure vente", "meilleures ventes"], &["Produit"]),
+    ("PC", &["carte graphique", "gpu", "memoire video"], &["Carte graphique"]),
+    ("PC", &["processeur", "cpu"], &["Processeur"]),
+    ("PC", &["temperature", "temperatures", "chauffe", "chaud"], &["Processeur", "Carte graphique"]),
+    ("PC", &["disque", "disques", "stockage", "place", "espace"], &["Disque"]),
+    ("PC", &["ram", "memoire", "memoire vive"], &["Mémoire vive"]),
+    ("PC", &["allume"], &["Allumé depuis"]),
+    ("Parties", &["derniere partie", "derniere session"], &["Dernière partie"]),
+];
+
+pub fn detail(question: &str, block: &super::facts::Block) -> Option<String> {
+    let p = format!(" {} ", tokens(question).join(" "));
+    let (_, _, labels) = DETAILS.iter().find(|(t, k, _)| block.title.starts_with(t) && has(&p, k))?;
+    let said: Vec<String> = block.lines.iter().filter(|l| labels.iter().any(|x| l.label.starts_with(x))).map(|l| format!("{} : {}.", l.label, l.value)).collect();
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
 /// Ce qui reste d'une question sur l'équilibrage une fois les mots courants retirés : le personnage.
 fn subject(q: &str, game: Option<&str>) -> Option<String> {
     const STOP: &[&str] = &[
@@ -195,8 +233,8 @@ pub fn is_brief(question: &str) -> bool {
 fn specific(p: &str) -> Vec<&'static str> {
     const DOMAINS: &[(&str, &[&str])] = &[
         ("ventes", &["vente", "ventes", "vendu", "vendus", "shopify", "commande", "commandes", "chiffre d affaires", "boutique", "panier", "paniers", "visiteurs", "produit", "produits", "clients"]),
-        ("finances", &["depense", "depenses", "depenser", "argent", "solde", "budget", "budgets", "epargne", "revenu", "revenus", "salaire", "finance", "finances", "coute", "paye", "payes", "banque", "compte", "euros"]),
-        ("etat_pc", &["pc", "ordinateur", "processeur", "cpu", "gpu", "carte graphique", "temperature", "temperatures", "chauffe", "memoire", "ram", "disque", "disques", "stockage", "espace"]),
+        ("finances", &["depense", "depenses", "depenser", "argent", "solde", "budget", "budgets", "epargne", "epargner", "economies", "livret", "mis de cote", "mettre de cote", "revenu", "revenus", "salaire", "gagne", "touche", "recu combien", "finance", "finances", "coute", "paye", "payes", "banque", "bancaire", "compte", "euros"]),
+        ("etat_pc", &["pc", "ordinateur", "processeur", "cpu", "gpu", "carte graphique", "temperature", "temperatures", "chauffe", "memoire", "ram", "disque", "disques", "stockage", "espace", "place"]),
         ("applications", &["application", "applications", "appli", "applis", "programme", "programmes", "gourmand", "gourmande", "gourmandes", "ralentit", "rame"]),
         ("parties", &["partie", "parties", "joue", "jouer", "jeu", "jeux", "session", "sessions", "temps de jeu"]),
         ("agenda", &["agenda", "rendez-vous", "rdv", "evenement", "evenements", "prevu", "prevus", "reunion", "reunions", "planning", "programme de la journee", "calendrier"]),
@@ -269,6 +307,8 @@ pub fn guess(question: &str, game: Option<&str>, last: &[Call], today: NaiveDate
                     args["categorie"] = json!(id);
                 } else if let Some(s) = &shop {
                     args["recherche"] = json!(s);
+                } else if let Some(t) = money_topic(&p) {
+                    args["sujet"] = json!(t);
                 }
             }
             Call::new(d, args)
@@ -294,6 +334,7 @@ mod tests {
     fn understands_common_questions() {
         assert_eq!(g("Jarvis, donne-moi l'actu de mes stats"), one("resume", json!({})));
         assert_eq!(g("quoi de neuf ?"), one("resume", json!({})));
+        assert_eq!(g("Mes dépenses du mois ?"), one("finances", json!({"periode": "ce_mois", "sujet": "depenses"})));
         assert_eq!(g("Combien j'ai dépensé en restaurants ce mois-ci ?"), one("finances", json!({"periode": "ce_mois", "categorie": "restaurants"})));
         assert_eq!(g("combien en resto le mois dernier"), one("finances", json!({"periode": "mois_dernier", "categorie": "restaurants"})));
         assert_eq!(g("Combien j'ai dépensé chez Amazon en novembre ?"), one("finances", json!({"periode": "2026-11", "recherche": "Amazon"})));
@@ -304,6 +345,27 @@ mod tests {
         assert_eq!(g("Quelle est la capitale du Pérou ?"), vec![]);
         // « bilan » d'un domaine précis : pas le résumé général.
         assert_eq!(g("bilan de mes ventes"), one("ventes", json!({})));
+        // La question d'origine, posée pendant une partie.
+        assert_eq!(g("Et sur mon solde d'épargne, combien j'ai?"), one("finances", json!({"sujet": "epargne"})));
+        assert_eq!(g("Combien j'ai sur mon compte ?"), one("finances", json!({"sujet": "solde"})));
+        assert_eq!(g("Combien j'ai gagné le mois dernier ?"), one("finances", json!({"periode": "mois_dernier", "sujet": "revenus"})));
+        assert_eq!(g("Combien j'ai mis de côté cette année ?"), one("finances", json!({"periode": "cette_annee", "sujet": "epargne"})));
+        assert_eq!(g("Où en sont mes budgets ?"), one("finances", json!({"sujet": "budgets"})));
+        assert_eq!(g("Il me reste combien de place sur mes disques ?"), one("etat_pc", json!({})));
+    }
+
+    #[test]
+    fn answers_the_precise_point() {
+        let mut b = super::super::facts::Block::new("PC, en ce moment");
+        b.line("Processeur", "12 %, 52 °C");
+        b.line("Carte graphique (RTX 4060 Ti)", "38 %, 48 °C");
+        b.line("Mémoire vive", "44 %");
+        b.line("Disque C", "210,0 Go libres sur 930,0 Go");
+        let d = |q: &str| detail(q, &b);
+        assert_eq!(d("il me reste combien de place ?").as_deref(), Some("Disque C : 210,0 Go libres sur 930,0 Go."));
+        assert_eq!(d("ma carte graphique chauffe ?").as_deref(), Some("Carte graphique (RTX 4060 Ti) : 38 %, 48 °C."));
+        assert_eq!(d("mon PC chauffe ?").as_deref(), Some("Processeur : 12 %, 52 °C. Carte graphique (RTX 4060 Ti) : 38 %, 48 °C."));
+        assert_eq!(d("comment va mon PC ?"), None);
     }
 
     #[test]

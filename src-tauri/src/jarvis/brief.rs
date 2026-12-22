@@ -86,7 +86,10 @@ fn finances(db: &Db, today: NaiveDate, b: &mut Block, cur: &str) -> AppResult<Op
     let diff = change(spent as f64, before as f64);
     b.line("Dépenses du mois", format!("{}{}", money(spent, cur), diff.as_ref().map(|c| format!(" ({c} par rapport au mois dernier à la même date, {})", money(before, cur))).unwrap_or_default()));
     b.line("Revenus du mois", money(income, cur));
-    b.line("Solde", money(finance::balance(db)?, cur));
+    b.line("Solde du compte", money(finance::balance(db)?, cur));
+    if let Some(s) = finance::savings(db)? {
+        b.line("Épargne totale", money(s, cur));
+    }
     if before > 0 && spent as f64 > before as f64 * 1.2 {
         b.alerts.push(format!("Vos dépenses du mois sont en hausse de {} par rapport au mois dernier à la même date.", diff.unwrap_or_default().trim_start_matches('+')));
     }

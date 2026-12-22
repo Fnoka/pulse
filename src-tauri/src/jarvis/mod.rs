@@ -371,8 +371,8 @@ async fn answer(app: &AppHandle, question: &str) -> AppResult<(Answer, Vec<Call>
     let known = intent::guess(question, game.as_deref(), &last, Local::now().date_naive());
     let backup = claude::ready(&app.state::<Db>());
 
-    let reason = if game.is_some() {
-        Err("Partie en cours : je réponds sans l'IA, pour laisser la carte graphique au jeu.".to_string())
+    let reason = if let Some(g) = &game {
+        Err(format!("Partie en cours ({g}) : je réponds sans l'IA, pour laisser la carte graphique au jeu."))
     } else {
         step(app, "Je réfléchis…");
         pick_model(app).await
@@ -414,8 +414,17 @@ async fn answer(app: &AppHandle, question: &str) -> AppResult<(Answer, Vec<Call>
     for c in &known {
         blocks.push(consult(app, c.clone()).await?);
     }
-    let suggest = unanswered(&blocks);
-    Ok((Answer { text: plain_answer(&blocks), by: "pulse", note: Some(note), blocks, suggest, ..Default::default() }, known))
+    // La même question reposée : la première réponse ne convenait pas, Claude est mis en avant.
+    let again = turns.last().map(|(q, _, _)| crate::finance::norm(q) == crate::finance::norm(question)).unwrap_or(false);
+    let suggest = again || unanswered(&blocks);
+    // Un point précis est demandé : la réponse le cite, plutôt que la vue d'ensemble.
+    let mut said = blocks.clone();
+    for b in &mut said {
+        if let Some(d) = intent::detail(question, b) {
+            b.headline = d;
+        }
+    }
+    Ok((Answer { text: plain_answer(&said), by: "pulse", note: Some(note), blocks, suggest, ..Default::default() }, known))
 }
 
 /// Notes de jeu introuvables sur Steam : Claude peut chercher ailleurs.

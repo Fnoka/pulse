@@ -203,6 +203,18 @@ pub fn balance(db: &Db) -> AppResult<i64> {
     Ok(start + moves)
 }
 
+/// Épargne totale : montant de départ et tout ce qui a été mis de côté. `None` si rien n'est renseigné.
+pub fn savings(db: &Db) -> AppResult<Option<i64>> {
+    let start = opening(db).savings_cents;
+    let today = Local::now().format("%Y-%m-%d").to_string();
+    let (sum, n): (i64, i64) = db.0.lock().query_row(
+        "SELECT COALESCE(SUM(amount_cents), 0), COUNT(*) FROM transactions WHERE kind = 'saving' AND date <= ?1",
+        params![today],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok((start != 0 || n > 0).then_some(start + sum))
+}
+
 #[tauri::command]
 pub fn finance_get_opening(db: State<'_, Db>) -> AppResult<FinanceOpening> {
     Ok(opening(&db))
