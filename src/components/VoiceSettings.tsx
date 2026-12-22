@@ -1,4 +1,4 @@
-import { CloudUpload, Download, Mic, Square, Trash2, Volume2 } from "lucide-react";
+import { AudioLines, CloudUpload, Download, Mic, Square, Trash2, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, invoke, listen, openExternal } from "../lib/ipc";
 import { bytes } from "../lib/format";
@@ -56,6 +56,18 @@ export function VoiceSettings() {
     ];
     return () => offs.forEach((o) => o.then((f) => f()));
   }, [load, toast]);
+
+  // L'écoute continue démarre ou s'arrête quelques secondes après un changement.
+  const wake = s?.config.wake;
+  useEffect(() => {
+    if (!wake) return;
+    const id = window.setInterval(() => {
+      invoke<VoiceStatus | null>("voice_status")
+        .then((r) => r && setS((cur) => cur && { ...cur, wakeOn: r.wakeOn, wakeError: r.wakeError }))
+        .catch(() => {});
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [wake]);
 
   if (!s) return null;
   const c = s.config;
@@ -157,9 +169,36 @@ export function VoiceSettings() {
         {mic && "text" in mic && <div style={{ marginTop: 10 }}><Banner kind={mic.ok ? "info" : "err"}>{mic.text}</Banner></div>}
       </Glass>
 
+      <Glass delay={0.06}>
+        <CardTitle
+          icon={<AudioLines size={15} />}
+          right={c.enabled && c.wake && s.installed && <span className={`badge ${s.wakeOn ? "ok" : "warn"}`}>{s.wakeOn ? "À l'écoute" : "En attente"}</span>}
+        >
+          Mot d'activation
+        </CardTitle>
+        <Row
+          label="Dire « OK Jarvis »"
+          hint="Puis votre question, d'une traite ou après une courte pause. Le micro reste ouvert : Windows affiche son icône près de l'horloge. Tout est traité sur ce PC, et ce qui ne suit pas « OK Jarvis » est oublié aussitôt"
+        >
+          <Switch on={c.wake} onChange={(v) => (s.installed ? change({ wake: v }) : toast("Installez d'abord la voix", "info"))} label="Mot d'activation" />
+        </Row>
+        {c.wake && (
+          <Row label="Aussi pendant une partie" hint="Utilise un peu le processeur quand vous parlez, jamais la carte graphique">
+            <Switch on={c.wakeInGame} onChange={(wakeInGame) => change({ wakeInGame })} label="Aussi pendant une partie" />
+          </Row>
+        )}
+        {c.wake && !c.enabled && <div style={{ marginTop: 10 }}><Banner kind="warn">Activez la commande vocale ci-dessus pour que Jarvis vous écoute.</Banner></div>}
+        {c.wake && s.wakeError && <div style={{ marginTop: 10 }}><Banner kind="err">{s.wakeError}</Banner></div>}
+        {c.wake && (
+          <div className="faint" style={{ fontSize: "0.77rem", lineHeight: 1.5, marginTop: 10 }}>
+            Si quelqu'un parle sur vos haut-parleurs (vidéo, chanson), il faudra parfois répéter ; au casque, non. Occupe environ 800 Mo de mémoire vive. Avec un casque Bluetooth, un micro ouvert en permanence dégrade souvent le son : choisissez plutôt un autre micro.
+          </div>
+        )}
+      </Glass>
+
       <Glass delay={0.08}>
         <CardTitle icon={<Volume2 size={15} />}>Réponse vocale</CardTitle>
-        <Row label="Répondre à voix haute" hint="Seulement aux questions posées à la voix. Le texte s'affiche toujours. Échap coupe la voix ; pendant une partie, utilisez le raccourci de Jarvis">
+        <Row label="Répondre à voix haute" hint="Seulement aux questions posées à la voix. Le texte s'affiche toujours. Échap coupe la voix ; pendant une partie, utilisez le raccourci de Jarvis. Pendant qu'il parle, il n'écoute pas « OK Jarvis »">
           <Switch on={c.reply} onChange={(reply) => change({ reply })} label="Répondre à voix haute" />
         </Row>
         <Row label="Voix">

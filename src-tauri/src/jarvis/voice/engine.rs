@@ -87,6 +87,43 @@ mod tests {
     use crate::finance::norm;
     use crate::jarvis::voice::{heard, spoken};
 
+    /// « OK Jarvis » avec les vrais modèles : réveil, question comprise, et aucune fausse alerte.
+    #[test]
+    fn wakes_up() {
+        use crate::jarvis::voice::wake::{Step, Wake, BLOCK, RATE};
+        let Ok(root) = std::env::var("PULSE_TEST_VOICE") else { return };
+        let root = std::path::PathBuf::from(root);
+        let (ears, mouth) = (Ears::load(&root).unwrap(), Mouth::load(&root).unwrap());
+        let mut wake = Wake::new(&root).unwrap();
+        let mut run = |parts: &[(&str, f32)], voice: u8| {
+            let mut s = vec![0.0f32; RATE as usize];
+            for (text, pause) in parts {
+                let v = mouth.say(text, voice, 1.0).unwrap();
+                let r = sherpa_onnx::LinearResampler::create(v.rate as i32, RATE as i32).unwrap();
+                s.extend(r.resample(&v.samples, true));
+                s.extend(vec![0.0; (RATE as f32 * pause) as usize]);
+            }
+            wake.reset();
+            let hear = |x: &[f32]| ears.hear(&Sound { samples: x.to_vec(), rate: RATE });
+            s.chunks_exact(BLOCK).map(|b| wake.feed(b, hear)).filter(|x| *x != Step::Nothing).collect::<Vec<_>>()
+        };
+        let mut good = 0;
+        for voice in [2, 4, 6, 7] {
+            // D'une traite, puis avec une pause entre l'appel et la question.
+            for parts in [&[("OK Jarvis, combien j'ai dépensé en restaurants ce mois-ci ?", 2.0)][..], &[("OK Jarvis.", 1.5), ("Combien j'ai dépensé en restaurants ce mois-ci ?", 2.0)][..]] {
+                let r = run(parts, voice);
+                println!("voix {voice} -> {r:?}");
+                good += usize::from(matches!(&r[..], [Step::Woke, Step::Question(q)] if q.contains("restaurant") && !q.contains("arvi")));
+            }
+            for t in ["OK, j'arrive dans cinq minutes.", "Au café, j'ai vu Gervais hier soir.", "Hier, j'ai regardé une vidéo sur les marchés, et c'était assez long."] {
+                assert_eq!(run(&[(t, 1.5)], voice), [], "fausse alerte : {t}");
+            }
+        }
+        assert!(good >= 6, "réveils réussis : {good} sur 8");
+        let alone = (0..3).any(|_| run(&[("OK Jarvis.", 8.0)], 6) == [Step::Woke, Step::GaveUp]);
+        assert!(alone, "sans question, l'écoute doit s'arrêter d'elle-même");
+    }
+
     /// Aller-retour réel, si les modèles sont là : PULSE_TEST_VOICE=<dossier des modèles>.
     /// La voix lit, la reconnaissance réécoute : les chiffres doivent ressortir intacts.
     #[test]

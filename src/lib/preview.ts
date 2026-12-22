@@ -135,8 +135,8 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "settings_set": mem[a.key] = a.value; return null as T;
     case "system_snapshot": return snapshot() as T;
     case "voice_status": return {
-      config: (mem.voice ??= { enabled: true, mic: "", reply: true, voice: 6, speed: 1, volume: 0.9, duck: true, online: false, onlineVoice: "" }),
-      installed: !new URLSearchParams(location.search).has("sansvoix"), installing: false, bytes: 617026209, mics: [{ id: "a", name: "Micro (USB)" }], onlineKey: !!mem.voiceKey,
+      config: (mem.voice ??= { enabled: true, wake: false, wakeInGame: true, mic: "", reply: true, voice: 6, speed: 1, volume: 0.9, duck: true, online: false, onlineVoice: "" }),
+      installed: !new URLSearchParams(location.search).has("sansvoix"), installing: false, bytes: 617026209, mics: [{ id: "a", name: "Micro (USB)" }], onlineKey: !!mem.voiceKey, wakeOn: !!(mem.voice as any).wake, wakeError: null,
     } as T;
     case "voice_configure": mem.voice = a.value; return null as T;
     case "voice_test_mic": await new Promise((r) => setTimeout(r, 1200)); return "Jarvis, donne-moi l'actu de mes stats." as T;

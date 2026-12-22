@@ -20,6 +20,29 @@ static FIXES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     .collect()
 });
 
+/// « OK Jarvis », avec les façons dont la reconnaissance l'écrit quand il est dit à la française.
+/// Les phrases voisines (« OK, j'arrive », « d'accord, j'avise », « Gervais ») sont exclues.
+static WAKE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:o\.? ?k\.?|okay|okai|okey?|oki|hoquet|hockey|au quai)[\s,.!?…-]*(?:et )?(?:d?j ?['’]? ?[ae]rvi(?:s|e|es|ce|sse)?|[jd]?j?[ae]rvy|g[ae]rv(?:is?|y|ice|isse)|jarbs?|javis|sharvis|charvis)\b",
+    )
+    .expect("motif valide")
+});
+
+/// Ce qui suit « OK Jarvis », ou `None` s'il n'a pas été dit.
+pub fn after_wake(text: &str) -> Option<String> {
+    let n = norm(text);
+    let m = WAKE.find(&n)?;
+    // `norm` garde le nombre de caractères : la position vaut aussi pour le texte d'origine.
+    let end = n[..m.end()].chars().count();
+    Some(text.chars().skip(end).collect::<String>().trim_start_matches(|c: char| !c.is_alphanumeric()).trim().to_string())
+}
+
+pub fn starts_with_ok(text: &str) -> bool {
+    let n = norm(text);
+    ["ok", "o k", "oki", "hoquet", "au quai"].iter().any(|k| n.trim_start().starts_with(k))
+}
+
 fn distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -73,6 +96,37 @@ pub fn correct(text: &str, known: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognises_the_wake_phrase() {
+        // Transcriptions réellement obtenues lors des essais.
+        for (t, rest) in [
+            ("Okay Jarvis.", ""),
+            ("OK, Jarvis.", ""),
+            ("Ok j'arvis, combien j'ai dépensé ce mois-ci ?", "combien j'ai dépensé ce mois-ci ?"),
+            ("Ok Gervi, combien j'ai dépensé?", "combien j'ai dépensé?"),
+            ("Okay, Jervis.", ""),
+            ("au quai, Jarvis. Où en est mon épargne ?", "Où en est mon épargne ?"),
+            ("Euh, OK Jarvis, état du PC", "état du PC"),
+            ("Ok et Jarvis, quoi de neuf ?", "quoi de neuf ?"),
+        ] {
+            assert_eq!(after_wake(t).as_deref(), Some(rest), "{t}");
+        }
+        for t in [
+            "Ok j'arrive dans cinq minutes.",
+            "Au café, j'ai vu Gervais hier soir.",
+            "D'accord, j'avise et je te rappelle.",
+            "OK Gervais.",
+            "Jarvis est un assistant dans un film.",
+            "Ok, ça marche.",
+            "Ok et j'arrive.",
+            "Je dis j'arrive, j'arrive",
+            "",
+        ] {
+            assert_eq!(after_wake(t), None, "{t}");
+        }
+        assert!(starts_with_ok("Ok.") && !starts_with_ok("Bonjour"));
+    }
 
     #[test]
     fn fixes_common_mistakes() {

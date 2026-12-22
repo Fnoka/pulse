@@ -129,6 +129,9 @@ export interface JarvisStatus {
 
 export interface VoiceConfig {
   enabled: boolean;
+  /** écoute continue de « OK Jarvis » */
+  wake: boolean;
+  wakeInGame: boolean;
   mic: string;
   reply: boolean;
   voice: number;
@@ -145,6 +148,8 @@ export interface VoiceStatus {
   bytes: number;
   mics: { id: string; name: string }[];
   onlineKey: boolean;
+  wakeOn: boolean;
+  wakeError: string | null;
 }
 
 export interface MediaSession {

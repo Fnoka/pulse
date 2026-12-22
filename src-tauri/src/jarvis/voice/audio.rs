@@ -51,7 +51,7 @@ pub struct Recorder {
     thread: std::thread::JoinHandle<Sound>,
 }
 
-fn capture<T>(device: &cpal::Device, config: &cpal::SupportedStreamConfig, out: Arc<Mutex<Vec<f32>>>) -> Result<cpal::Stream, cpal::Error>
+fn capture<T>(device: &cpal::Device, config: &cpal::SupportedStreamConfig, out: Arc<Mutex<Vec<f32>>>, broken: Arc<AtomicBool>) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample,
     f32: FromSample<T>,
@@ -69,9 +69,56 @@ where
                 o.push(f.iter().map(|s| f32::from_sample_(*s)).sum::<f32>() / channels as f32);
             }
         },
-        |e| log::warn!("micro : {e}"),
+        move |e| {
+            log::warn!("micro : {e}");
+            if matches!(e.kind(), cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated) {
+                broken.store(true, Ordering::Relaxed);
+            }
+        },
         None,
     )
+}
+
+/// Micro ouvert. À garder sur le fil qui l'a ouvert ; le fermer le libère.
+pub struct Live {
+    _stream: cpal::Stream,
+    buf: Arc<Mutex<Vec<f32>>>,
+    broken: Arc<AtomicBool>,
+    pub rate: u32,
+}
+
+impl Live {
+    pub fn open(mic: &str) -> AppResult<Self> {
+        let device = input(mic)?;
+        let fail = |e: cpal::Error| AppError::msg(format!("Micro inaccessible : {e}"));
+        let config = device.default_input_config().map_err(fail)?;
+        let (buf, broken) = (Arc::new(Mutex::new(vec![])), Arc::new(AtomicBool::new(false)));
+        let (b, k) = (buf.clone(), broken.clone());
+        let stream = match config.sample_format() {
+            SampleFormat::F32 => capture::<f32>(&device, &config, b, k),
+            SampleFormat::I16 => capture::<i16>(&device, &config, b, k),
+            SampleFormat::I32 => capture::<i32>(&device, &config, b, k),
+            SampleFormat::U16 => capture::<u16>(&device, &config, b, k),
+            SampleFormat::U8 => capture::<u8>(&device, &config, b, k),
+            f => return Err(AppError::msg(format!("Format de micro non pris en charge : {f}"))),
+        }
+        .map_err(fail)?;
+        stream.play().map_err(fail)?;
+        Ok(Live { _stream: stream, buf, broken, rate: config.sample_rate() })
+    }
+
+    /// Son reçu depuis le dernier appel ; il n'est plus gardé ici ensuite.
+    pub fn take(&self) -> Vec<f32> {
+        std::mem::take(&mut *self.buf.lock())
+    }
+    pub fn is_broken(&self) -> bool {
+        self.broken.load(Ordering::Relaxed)
+    }
+}
+
+/// Niveau affiché, de 0 à 1.
+pub fn meter(s: &[f32]) -> f32 {
+    (rms(s) * 8.0).min(1.0)
 }
 
 impl Recorder {
@@ -82,26 +129,8 @@ impl Recorder {
         let mic = mic.to_string();
         // Le flux audio doit rester sur le fil qui l'a créé.
         let thread = std::thread::spawn(move || {
-            let buf = Arc::new(Mutex::new(Vec::<f32>::new()));
-            let open = || -> AppResult<(cpal::Stream, u32)> {
-                let device = input(&mic)?;
-                let fail = |e: cpal::Error| AppError::msg(format!("Micro inaccessible : {e}"));
-                let config = device.default_input_config().map_err(fail)?;
-                let b = buf.clone();
-                let stream = match config.sample_format() {
-                    SampleFormat::F32 => capture::<f32>(&device, &config, b),
-                    SampleFormat::I16 => capture::<i16>(&device, &config, b),
-                    SampleFormat::I32 => capture::<i32>(&device, &config, b),
-                    SampleFormat::U16 => capture::<u16>(&device, &config, b),
-                    SampleFormat::U8 => capture::<u8>(&device, &config, b),
-                    f => return Err(AppError::msg(format!("Format de micro non pris en charge : {f}"))),
-                }
-                .map_err(fail)?;
-                stream.play().map_err(fail)?;
-                Ok((stream, config.sample_rate()))
-            };
-            let (stream, rate) = match open() {
-                Ok(s) => s,
+            let live = match Live::open(&mic) {
+                Ok(l) => l,
                 Err(e) => {
                     let _ = ready.send(Err(e));
                     return Sound { samples: vec![], rate: 16_000 };
@@ -110,15 +139,13 @@ impl Recorder {
             let _ = ready.send(Ok(()));
             let mut seen = 0;
             while matches!(stopped.recv_timeout(Duration::from_millis(66)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
-                let b = buf.lock();
-                let r = rms(&b[seen.min(b.len())..]);
+                let b = live.buf.lock();
+                let l = meter(&b[seen.min(b.len())..]);
                 seen = b.len();
                 drop(b);
-                level((r * 8.0).min(1.0));
+                level(l);
             }
-            drop(stream);
-            let samples = std::mem::take(&mut *buf.lock());
-            Sound { samples, rate }
+            Sound { samples: live.take(), rate: live.rate }
         });
         started.recv().unwrap_or_else(|_| Err(AppError::msg("Micro inaccessible")))?;
         Ok(Recorder { stop, thread })

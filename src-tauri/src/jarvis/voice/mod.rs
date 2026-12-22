@@ -9,6 +9,7 @@ mod heard;
 mod models;
 mod online;
 mod spoken;
+mod wake;
 
 use super::window;
 use crate::{
@@ -39,6 +40,10 @@ const UNLOAD_AFTER: Duration = Duration::from_secs(5 * 60);
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
     pub enabled: bool,
+    /// Écouter « OK Jarvis » en continu. Désactivé par défaut : le micro reste alors ouvert.
+    pub wake: bool,
+    /// Y compris pendant une partie.
+    pub wake_in_game: bool,
     /// Identifiant du micro ; vide : celui de Windows.
     pub mic: String,
     /// Répondre à voix haute aux questions posées à la voix.
@@ -54,7 +59,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { enabled: true, mic: String::new(), reply: true, voice: 6, speed: 1.0, volume: 0.9, duck: true, online: false, online_voice: String::new() }
+        Config { enabled: true, wake: false, wake_in_game: true, mic: String::new(), reply: true, voice: 6, speed: 1.0, volume: 0.9, duck: true, online: false, online_voice: String::new() }
     }
 }
 
@@ -94,6 +99,16 @@ pub struct VoiceState {
     installing: AtomicBool,
     /// Échap pendant la réflexion : la réponse à venir s'affichera sans être lue.
     quiet: AtomicBool,
+    /// Réglages modifiés : l'écoute continue redémarre avec les nouveaux.
+    changes: AtomicU64,
+    /// Essai du micro en cours : l'écoute continue se met en retrait.
+    testing: AtomicBool,
+    /// Question en cours après « OK Jarvis », et demande de l'abandonner.
+    waking: AtomicBool,
+    dismiss: AtomicBool,
+    /// État de l'écoute continue : active, ou raison de l'arrêt.
+    wake_on: AtomicBool,
+    wake_error: Mutex<Option<String>>,
 }
 
 impl VoiceState {
@@ -113,6 +128,12 @@ impl VoiceState {
             speech: AtomicU64::new(0),
             installing: AtomicBool::new(false),
             quiet: AtomicBool::new(false),
+            changes: AtomicU64::new(0),
+            testing: AtomicBool::new(false),
+            waking: AtomicBool::new(false),
+            dismiss: AtomicBool::new(false),
+            wake_on: AtomicBool::new(false),
+            wake_error: Mutex::new(None),
         }
     }
 
@@ -155,6 +176,8 @@ pub fn start(app: &AppHandle) {
             }
         }
     });
+    let live = app.clone();
+    std::thread::Builder::new().name("pulse-wake".into()).spawn(move || wake_loop(&live)).ok();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -192,6 +215,112 @@ fn mouth(app: &AppHandle) -> AppResult<Arc<Mouth>> {
 fn duck(app: &AppHandle, on: bool) {
     if !on || config(app).duck {
         media::duck(app, on);
+    }
+}
+
+// ---------------- « OK Jarvis » ----------------
+
+fn wake_loop(app: &AppHandle) {
+    let st = app.state::<VoiceState>();
+    loop {
+        let c = config(app);
+        if c.enabled && c.wake && installed(app) && (c.wake_in_game || !games::is_playing(app)) {
+            let r = wake_session(app, &c);
+            st.wake_on.store(false, Ordering::Relaxed);
+            if st.waking.swap(false, Ordering::Relaxed) {
+                window::release_escape(app);
+                duck(app, false);
+                emit(app, "idle", Value::Null);
+            }
+            let failed = r.err().map(|e| e.to_string());
+            if let Some(e) = &failed {
+                log::warn!("écoute continue : {e}");
+            }
+            let wait = if failed.is_some() { 5 } else { 0 };
+            *st.wake_error.lock() = failed;
+            std::thread::sleep(Duration::from_secs(wait));
+        } else {
+            *st.wake_error.lock() = None;
+        }
+        std::thread::sleep(Duration::from_millis(700));
+    }
+}
+
+/// Écoute jusqu'à un changement de réglage, une partie (si demandé) ou une panne du micro.
+fn wake_session(app: &AppHandle, c: &Config) -> AppResult<()> {
+    let st = app.state::<VoiceState>();
+    let version = st.changes.load(Ordering::Relaxed);
+    let ears = ears(app)?;
+    let mut wake = wake::Wake::new(&root(app)?)?;
+    let live = audio::Live::open(&c.mic)?;
+    let resampler = sherpa_onnx::LinearResampler::create(live.rate as i32, wake::RATE as i32).ok_or_else(|| AppError::msg("Format de micro non pris en charge."))?;
+    st.wake_on.store(true, Ordering::Relaxed);
+    *st.wake_error.lock() = None;
+    let hear = |s: &[f32]| ears.hear(&Sound { samples: s.to_vec(), rate: wake::RATE });
+    let mut rest: Vec<f32> = vec![];
+    let mut last_sound = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_millis(60));
+        if st.changes.load(Ordering::Relaxed) != version || (!c.wake_in_game && games::is_playing(app)) {
+            return Ok(());
+        }
+        let raw = live.take();
+        if !raw.is_empty() {
+            last_sound = Instant::now();
+        }
+        if live.is_broken() || last_sound.elapsed() > Duration::from_secs(8) {
+            return Err(AppError::msg("Le micro ne répond plus. Nouvel essai dans quelques secondes."));
+        }
+        // Les modèles restent chargés tant que l'écoute est active.
+        *st.used.lock() = Instant::now();
+        // Raccourci maintenu, essai du micro, ou Jarvis qui parle : on n'écoute pas par-dessus.
+        let taken = st.down.load(Ordering::Relaxed) || st.recorder.lock().is_some() || st.testing.load(Ordering::Relaxed);
+        if taken || st.player.lock().is_some() || st.dismiss.load(Ordering::Relaxed) {
+            st.dismiss.store(false, Ordering::Relaxed);
+            wake.reset();
+            rest.clear();
+            if st.waking.swap(false, Ordering::Relaxed) && !taken {
+                duck(app, false);
+                emit(app, "idle", Value::Null);
+            }
+            continue;
+        }
+        rest.extend(resampler.resample(&raw, false));
+        if wake.listening() {
+            emit(app, "listening", json!(audio::meter(&raw)));
+        }
+        let ready = rest.len() / wake::BLOCK * wake::BLOCK;
+        let blocks: Vec<f32> = rest.drain(..ready).collect();
+        for block in blocks.chunks(wake::BLOCK) {
+            match wake.feed(block, hear) {
+                wake::Step::Nothing => {}
+                wake::Step::Woke => {
+                    st.quiet.store(false, Ordering::Relaxed);
+                    st.waking.store(true, Ordering::Relaxed);
+                    window::open_quiet(app);
+                    window::grab_escape(app);
+                    duck(app, true);
+                    emit(app, "listening", json!(0.0));
+                    if c.reply && !c.online {
+                        let warm = app.clone();
+                        std::thread::spawn(move || mouth(&warm).map(|_| ()));
+                    }
+                }
+                wake::Step::Question(q) => {
+                    st.waking.store(false, Ordering::Relaxed);
+                    emit(app, "understanding", Value::Null);
+                    let result = fix(app, &q);
+                    let app = app.clone();
+                    std::thread::spawn(move || deliver(&app, result));
+                }
+                wake::Step::GaveUp => {
+                    st.waking.store(false, Ordering::Relaxed);
+                    window::release_escape(app);
+                    duck(app, false);
+                    emit(app, "error", json!("Je n'ai pas entendu de question. Dites « OK Jarvis », puis votre question."));
+                }
+            }
+        }
     }
 }
 
@@ -284,42 +413,54 @@ fn understand(app: &AppHandle) {
         emit(&app, "understanding", Value::Null);
         let result = if sound.seconds() < 0.35 || sound.is_silent() { Ok(String::new()) } else { hear(&app, &sound) };
         drop(sound);
-        let reply = config(&app).reply;
-        match result {
-            Ok(t) if t.is_empty() => {
-                duck(&app, false);
-                emit(&app, "error", json!("Je n'ai rien entendu. Maintenez le raccourci pendant que vous parlez."));
-            }
-            Err(e) => {
-                duck(&app, false);
-                emit(&app, "error", json!(e.to_string()));
-            }
-            Ok(t) => {
-                *app.state::<VoiceState>().question.lock() = Some(t);
-                emit(&app, "heard", Value::Null);
-                if !reply {
-                    duck(&app, false);
-                } else {
-                    window::grab_escape(&app);
-                    // Sans réponse vocale sous 20 s, la musique reprend son volume.
-                    std::thread::sleep(Duration::from_secs(20));
-                    let st = app.state::<VoiceState>();
-                    if st.player.lock().is_none() && st.recorder.lock().is_none() {
-                        window::release_escape(&app);
-                        duck(&app, false);
-                    }
+        deliver(&app, result);
+    });
+}
+
+/// Remet la question comprise à la barre, qui la pose à Jarvis.
+fn deliver(app: &AppHandle, result: AppResult<String>) {
+    match result {
+        Ok(t) if t.is_empty() => {
+            window::release_escape(app);
+            duck(app, false);
+            emit(app, "error", json!("Je n'ai rien entendu. Maintenez le raccourci pendant que vous parlez."));
+        }
+        Err(e) => {
+            window::release_escape(app);
+            duck(app, false);
+            emit(app, "error", json!(e.to_string()));
+        }
+        Ok(t) => {
+            *app.state::<VoiceState>().question.lock() = Some(t);
+            emit(app, "heard", Value::Null);
+            if !config(app).reply {
+                window::release_escape(app);
+                duck(app, false);
+            } else {
+                window::grab_escape(app);
+                // Sans réponse vocale sous 20 s, la musique reprend son volume.
+                std::thread::sleep(Duration::from_secs(20));
+                let st = app.state::<VoiceState>();
+                if st.player.lock().is_none() && st.recorder.lock().is_none() && !st.waking.load(Ordering::Relaxed) {
+                    window::release_escape(app);
+                    duck(app, false);
                 }
             }
         }
-    });
+    }
 }
 
 fn hear(app: &AppHandle, sound: &Sound) -> AppResult<String> {
     let raw = ears(app)?.hear(sound);
+    fix(app, &raw)
+}
+
+/// Corrige les erreurs d'écoute, avec les noms des jeux connus.
+fn fix(app: &AppHandle, raw: &str) -> AppResult<String> {
     let mut known: Vec<String> = games::between(&app.state::<Db>(), 0, i64::MAX)?.into_iter().map(|s| s.name).collect();
     known.sort();
     known.dedup();
-    Ok(heard::correct(&raw, &known))
+    Ok(heard::correct(raw, &known))
 }
 
 // ---------------- Réponse vocale ----------------
@@ -343,7 +484,11 @@ fn hush(app: &AppHandle) -> bool {
 
 /// Échap : silence maintenant, et pour la réponse en préparation.
 fn escape(app: &AppHandle) {
-    app.state::<VoiceState>().quiet.store(true, Ordering::Relaxed);
+    let st = app.state::<VoiceState>();
+    st.quiet.store(true, Ordering::Relaxed);
+    if st.waking.load(Ordering::Relaxed) {
+        st.dismiss.store(true, Ordering::Relaxed);
+    }
     if !hush(app) {
         window::release_escape(app);
         duck(app, false);
@@ -450,6 +595,8 @@ pub async fn voice_status(app: AppHandle) -> AppResult<Value> {
         "bytes": EARS.bytes + MOUTH.bytes,
         "mics": mics,
         "onlineKey": online::has_key(),
+        "wakeOn": app.state::<VoiceState>().wake_on.load(Ordering::Relaxed),
+        "wakeError": app.state::<VoiceState>().wake_error.lock().clone(),
     }))
 }
 
@@ -462,7 +609,14 @@ pub fn voice_configure(app: AppHandle, value: Config) -> AppResult<()> {
     if !value.enabled || !value.reply {
         hush(&app);
     }
-    settings::set_raw(&app.state::<Db>(), CONFIG, &serde_json::to_value(value)?)
+    let old = config(&app);
+    let listens = |c: &Config| (c.enabled, c.wake, c.wake_in_game, c.mic.clone(), c.reply, c.duck, c.online);
+    let restart = listens(&old) != listens(&value);
+    settings::set_raw(&app.state::<Db>(), CONFIG, &serde_json::to_value(value)?)?;
+    if restart {
+        app.state::<VoiceState>().changes.fetch_add(1, Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -510,6 +664,7 @@ pub fn voice_uninstall(app: AppHandle) -> AppResult<()> {
     if root.exists() {
         std::fs::remove_dir_all(root)?;
     }
+    st.changes.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }
 
@@ -528,7 +683,10 @@ pub async fn voice_test_speak(app: AppHandle) -> AppResult<()> {
 #[tauri::command]
 pub async fn voice_test_mic(app: AppHandle) -> AppResult<String> {
     hush(&app);
-    tauri::async_runtime::spawn_blocking(move || {
+    app.state::<VoiceState>().testing.store(true, Ordering::Relaxed);
+    let tester = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let app = tester;
         let ears = ears(&app)?;
         let meter = app.clone();
         let rec = Recorder::start(&config(&app).mic, move |l| {
@@ -542,8 +700,9 @@ pub async fn voice_test_mic(app: AppHandle) -> AppResult<String> {
         let t = ears.hear(&sound);
         if t.is_empty() { Err(AppError::msg("J'ai entendu un son, mais aucun mot.")) } else { Ok(heard::correct(&t, &[])) }
     })
-    .await
-    .map_err(|e| AppError::msg(e.to_string()))?
+    .await;
+    app.state::<VoiceState>().testing.store(false, Ordering::Relaxed);
+    result.map_err(|e| AppError::msg(e.to_string()))?
 }
 
 /// Enregistre (ou supprime) la clé ElevenLabs. Une clé refusée n'est pas gardée.
