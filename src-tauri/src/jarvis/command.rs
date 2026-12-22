@@ -1,0 +1,872 @@
+//! Compréhension des ordres (« ajoute une dépense de 25 € au restaurant hier »), sans IA.
+//!
+//! Ce module ne fait que lire une phrase : il ne modifie rien. `actions` prépare ensuite une fiche,
+//! et rien n'est écrit sans validation. Quand la phrase n'est pas comprise ici, l'IA locale peut
+//! en extraire des morceaux (`from_fields`), relus par les mêmes fonctions.
+use super::check::Allowed;
+use super::intent;
+use crate::finance::norm;
+use chrono::{Datelike, Duration, NaiveDate, NaiveTime};
+use regex::Regex;
+use serde_json::{json, Value};
+use std::sync::LazyLock;
+
+/// Ce que l'ordre désigne : « la dépense Sushi d'hier », « mon rendez-vous dentiste ».
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Target {
+    pub text: String,
+    pub cents: Option<i64>,
+    pub date: Option<NaiveDate>,
+    pub last: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MediaAsk {
+    Play,
+    Pause,
+    Next,
+    Previous,
+    /// Volume visé, en pour cent.
+    Volume(i64),
+    /// Variation, en points.
+    Louder(i64),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Request {
+    AddTx { kind: &'static str, cents: Option<i64>, category: Option<&'static str>, label: String, date: NaiveDate },
+    RemoveTx(Target),
+    EditTx { target: Target, cents: Option<i64>, category: Option<&'static str>, date: Option<NaiveDate> },
+    AddEvent { title: String, date: Option<NaiveDate>, time: Option<NaiveTime>, end: Option<NaiveTime>, minutes: Option<i64> },
+    RemoveEvent(Target),
+    MoveEvent { target: Target, date: Option<NaiveDate>, time: Option<NaiveTime>, shift: Option<i64> },
+    /// « Supprime Sushi » : transaction ou événement, à chercher dans les deux.
+    Remove(Target),
+    Budget { category: Option<&'static str>, cents: Option<i64> },
+    Setting { area: &'static str, key: &'static str, value: Value, label: &'static str, shown: String },
+    Media(MediaAsk),
+    Page(&'static str),
+    Undo,
+}
+
+macro_rules! re {
+    ($name:ident, $($p:expr),+) => {
+        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new(&[$($p),+].concat()).expect("motif valide"));
+    };
+}
+const MONTHS: &str = "janvier|fevrier|mars|avril|mai|juin|juillet|aout|septembre|octobre|novembre|decembre";
+const DAYS: &str = "lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche";
+
+re!(NUMERIC, r"\b(de |du |au |pour le |le )?(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\b");
+re!(WRITTEN, r"\b(de |du |au |pour le |le |ce )?(?:(?:", DAYS, r") )?(\d{1,2}|1er|premier) (", MONTHS, r")(?: (\d{4}))?\b");
+re!(NEAR, r"\b(de |d'|pour |des )?(apres-demain|avant-hier|aujourd'?hui|demain|hier|ce soir|ce matin|cet apres-midi|ce midi)\b");
+re!(IN_DAYS, r"\b(dans|il y a) (\d{1,3}) (jours?|semaines?|mois)\b");
+re!(WEEKDAY, r"\b(de |du |au |pour |le |ce |pour le )?(", DAYS, r")( prochaine?| derniere?| passee?)?\b");
+re!(DAY_ONLY, r"\b(du|au|le|pour le) (\d{1,2}|1er|premier)\b(\s*(?:euros?|€|h|%|:|pour cent))?");
+re!(MOMENT, r"\b(?:(?:le|au|en|dans la|dans l'|de l'|l') ?)?(matinee|matin|apres-midi|soiree|soir)\b");
+re!(RANGE, r"\b(?:de |entre )(\d{1,2}) ?(?:heures?|h|:) ?(\d{2})? ?(?:a|et|-) ?(\d{1,2}) ?(?:heures?|h|:) ?(\d{2})?\b");
+re!(TIME, r"\b(?:a |vers |pour |des )?(\d{1,2}) ?(?:heures?|h|:) ?(\d{2})?\b");
+re!(NOON, r"\b(?:a |vers )?(midi|minuit)\b");
+re!(LASTS, r"\b(?:pendant|durant|qui dure|duree de) (\d{1,3}) ?(heures?|h|minutes?|min) ?(\d{2})?\b");
+re!(SHIFT, r"\bde (\d{1,3}) ?(heures?|h|minutes?|min|jours?|semaines?)\b");
+re!(AMOUNT, r"(?:\bde |\ba )?(\d{1,3}(?: \d{3})+|\d+)(?:[.,](\d{1,2}))? ?(?:euros?\b|balles\b|€)(?: (\d{2})\b)?");
+re!(PERCENT, r"\b(\d{1,3}) ?(?:%|pour cent)?");
+re!(DIARY, r"\b(?:dans|a|au|sur|de) ?(?:mon |le |l'|ton |votre )?(?:agenda|planning|calendrier)\b");
+re!(PLEASE, r"\bs'il (?:te|vous) plait\b|\bstp\b|\bsvp\b|\bmerci\b");
+re!(IN_CATEGORY, r"\b(?:(?:dans|en|de|a) )?(?:la )?categorie (?:de |des |d')?([a-z]+)\b");
+re!(UNDO, r"^(?:non )?(?:annule[rz]?|defais|reviens en arriere)(?: ca| cela| tout ca| (?:la|ta|cette) (?:derniere )?action| ce que tu (?:viens de faire|as fait))?$");
+
+fn is(p: &str, keys: &[&str]) -> bool {
+    keys.iter().any(|k| p.contains(&format!(" {k} ")))
+}
+
+/// Mots de la phrase, sans accents, entourés d'espaces : « l'agenda » donne « l agenda ».
+fn flat(q: &str) -> String {
+    let w: Vec<String> = norm(&q.replace('’', "'")).split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '%')).filter(|w| !w.is_empty()).map(String::from).collect();
+    format!(" {} ", w.join(" "))
+}
+
+const ADD: &[&str] = &["ajoute", "ajouter", "ajoutes", "ajoutez", "rajoute", "rajouter", "cree", "creer", "enregistre", "enregistrer", "planifie", "planifier", "programme", "programmer", "note", "noter", "inscris", "prevois"];
+const REMOVE: &[&str] = &["supprime", "supprimer", "supprimes", "supprimez", "enleve", "enlever", "enleves", "retire", "retirer", "efface", "effacer", "annule", "annuler", "vire"];
+const EDIT: &[&str] = &["modifie", "modifier", "modifies", "change", "changer", "changes", "corrige", "corriger", "decale", "decaler", "deplace", "deplacer", "reporte", "reporter", "avance", "avancer", "repousse", "repousser"];
+const MOVE: &[&str] = &["decale", "decaler", "deplace", "deplacer", "reporte", "reporter", "avance", "avancer", "repousse", "repousser"];
+const SWITCH: &[&str] = &["active", "activer", "desactive", "desactiver", "ouvre", "ouvrir", "lance", "lancer", "demarre", "envoie", "envoyer"];
+const EVENTS: &[&str] = &["rendez-vous", "rdv", "evenement", "evenements", "reunion", "agenda", "planning", "calendrier", "rappel"];
+const MONEY: &[&str] = &["depense", "depenses", "transaction", "transactions", "operation", "operations", "achat", "paiement", "revenu", "revenus", "salaire", "epargne"];
+
+/// Verbe d'action employé comme un ordre, et non au passé (« combien j'ai ajouté »).
+fn verb(p: &str, list: &[&str]) -> bool {
+    let w: Vec<&str> = p.split_whitespace().collect();
+    w.iter().enumerate().any(|(i, x)| {
+        list.contains(x) && !(i > 0 && matches!(w[i - 1], "ai" | "as" | "a" | "ont" | "avons" | "avez" | "ete" | "est" | "sont" | "la" | "ma" | "une" | "cette" | "le" | "au" | "mon"))
+    })
+}
+
+/// La phrase demande-t-elle d'agir ? Sert à ne jamais laisser l'IA prétendre l'avoir fait.
+pub fn wants_action(q: &str) -> bool {
+    let p = flat(q);
+    // « note » et « programme » sont aussi des noms : seuls, ils ne suffisent pas.
+    let add: Vec<&str> = ADD.iter().copied().filter(|w| !w.starts_with("note") && !w.starts_with("programme")).collect();
+    let past = is(&p, &["combien", "quand", "pourquoi", "qu est-ce", "quels", "quelles", "quel", "quelle"]);
+    !past && (verb(&p, &add) || verb(&p, REMOVE) || verb(&p, EDIT) || verb(&p, SWITCH))
+}
+
+/// « Oui » ou « non » à une fiche en attente. `None` : autre chose.
+pub fn consent(q: &str) -> Option<bool> {
+    let p = flat(q);
+    let words: Vec<&str> = p.split_whitespace().filter(|w| !matches!(*w, "jarvis" | "merci" | "c" | "est" | "s" | "il" | "te" | "plait" | "le" | "ca" | "je" | "tu" | "peux")).collect();
+    const YES: &[&str] = &["oui", "ouais", "confirme", "confirmer", "confirmes", "valide", "valider", "vas-y", "ok", "okay", "d", "accord", "bon", "parfait", "fais-le", "exact", "exactement"];
+    const NO: &[&str] = &["non", "annule", "annuler", "laisse", "tomber", "stop", "pas", "arrete"];
+    if words.is_empty() || words.len() > 4 {
+        return None;
+    }
+    if words.iter().any(|w| NO.contains(w)) && words.iter().all(|w| NO.contains(w) || YES.contains(w)) {
+        return Some(false);
+    }
+    words.iter().all(|w| YES.contains(w)).then_some(true)
+}
+
+// ---------------- Nombres écrits en lettres ----------------
+
+fn number_word(w: &str) -> Option<u32> {
+    const W: &[(&str, u32)] = &[
+        ("un", 1), ("une", 1), ("deux", 2), ("trois", 3), ("quatre", 4), ("cinq", 5), ("six", 6), ("sept", 7), ("huit", 8), ("neuf", 9), ("dix", 10), ("onze", 11), ("douze", 12),
+        ("treize", 13), ("quatorze", 14), ("quinze", 15), ("seize", 16), ("vingt", 20), ("vingts", 20), ("trente", 30), ("quarante", 40), ("cinquante", 50), ("soixante", 60),
+        ("cent", 100), ("cents", 100), ("mille", 1000),
+    ];
+    W.iter().find(|(k, _)| *k == w).map(|(_, v)| *v)
+}
+
+/// « vingt-cinq euros » → « 25 euros ». Seulement devant une unité, pour ne pas toucher aux noms.
+fn with_digits(q: &str) -> String {
+    let words: Vec<String> = q.replace('’', "'").replace("d'une ", "de une ").replace("d'un ", "de un ").split_whitespace().map(String::from).collect();
+    let mut out: Vec<String> = vec![];
+    let mut i = 0;
+    while i < words.len() {
+        let (mut j, mut total, mut cur, mut any) = (i, 0u32, 0u32, false);
+        while j < words.len() {
+            let w = norm(&words[j]);
+            let parts: Vec<&str> = w.split('-').collect();
+            let and = w == "et" && any && words.get(j + 1).map(|n| number_word(norm(n).split('-').next().unwrap_or("")).is_some()).unwrap_or(false);
+            if !and && !parts.iter().all(|p| number_word(p).is_some() || (*p == "et" && parts.len() > 1)) {
+                break;
+            }
+            for v in parts.iter().filter_map(|p| number_word(p)) {
+                match v {
+                    1000 => (total, cur) = (total + cur.max(1) * 1000, 0),
+                    100 => cur = cur.max(1) * 100,
+                    20 if cur % 100 == 4 => cur += 76,
+                    v => cur += v,
+                }
+                any = true;
+            }
+            j += 1;
+        }
+        let unit = words.get(j).map(|w| norm(w)).unwrap_or_default();
+        if any && ["euro", "balles", "€", "heure", "minute", "jour", "semaine", "pour", "%", "h"].iter().any(|u| unit.starts_with(u)) {
+            out.push((total + cur).to_string());
+            i = j;
+        } else {
+            out.push(words[i].clone());
+            i += 1;
+        }
+    }
+    out.join(" ")
+}
+
+// ---------------- Lecture morceau par morceau ----------------
+
+/// Phrase dont on retire ce qui est compris : à la fin, il reste le libellé.
+struct Phrase {
+    orig: Vec<char>,
+    norm: Vec<char>,
+}
+
+struct Found {
+    date: NaiveDate,
+    /// « du 12 », « de demain » : désigne l'existant, pas la nouvelle date.
+    origin: bool,
+    time: Option<NaiveTime>,
+}
+
+fn at(h: u32, m: u32) -> Option<NaiveTime> {
+    NaiveTime::from_hms_opt(h, m, 0)
+}
+
+impl Phrase {
+    fn new(q: &str) -> Self {
+        let clean = |c: char| match c {
+            '’' => '\'',
+            '\u{a0}' | '\u{202f}' => ' ',
+            c => c,
+        };
+        let orig: Vec<char> = with_digits(q).chars().map(clean).collect();
+        let norm = orig.iter().map(|c| crate::finance::norm(&c.to_string()).chars().next().unwrap_or(*c)).collect();
+        Phrase { orig, norm }
+    }
+    fn text(&self) -> String {
+        self.norm.iter().collect()
+    }
+    fn find(&self, re: &Regex) -> Option<(usize, usize, Vec<Option<String>>)> {
+        let t = self.text();
+        let c = re.captures(&t)?;
+        let m = c.get(0)?;
+        let (a, n) = (t[..m.start()].chars().count(), m.as_str().chars().count());
+        Some((a, a + n, c.iter().map(|g| g.map(|g| g.as_str().to_string())).collect()))
+    }
+    fn blank(&mut self, a: usize, b: usize) {
+        for i in a..b {
+            self.orig[i] = ' ';
+            self.norm[i] = ' ';
+        }
+    }
+    fn take(&mut self, re: &Regex) -> Option<Vec<Option<String>>> {
+        let (a, b, g) = self.find(re)?;
+        self.blank(a, b);
+        Some(g)
+    }
+
+    /// Prochaine date de la phrase, de gauche à droite. `future` : sens d'un jour sans précision.
+    fn date(&mut self, today: NaiveDate, future: bool) -> Option<Found> {
+        let mut best: Option<(usize, usize, Found)> = None;
+        for (kind, re) in [&*NUMERIC, &*WRITTEN, &*NEAR, &*IN_DAYS, &*WEEKDAY, &*DAY_ONLY].into_iter().enumerate() {
+            let Some((a, b, g)) = self.find(re) else { continue };
+            // À position égale, le motif le plus long décrit mieux la date.
+            if best.as_ref().map(|(x, y, _)| a > *x || (a == *x && b <= *y)).unwrap_or(false) {
+                continue;
+            }
+            let s = |i: usize| g.get(i).cloned().flatten().unwrap_or_default();
+            let n = |i: usize| s(i).parse::<u32>().unwrap_or(1);
+            let origin = matches!(s(1).trim(), "de" | "du" | "d'");
+            let (mut date, mut time) = (None, None);
+            match kind {
+                0 => date = pick(today, future, s(4).parse::<i32>().ok().map(|y| if y < 100 { 2000 + y } else { y }), n(3), n(2)),
+                1 => {
+                    let m = MONTHS.split('|').position(|m| m == s(3)).unwrap_or(0) as u32 + 1;
+                    date = pick(today, future, s(4).parse().ok(), m, n(2));
+                }
+                2 => {
+                    let (d, t) = match s(2).as_str() {
+                        "apres-demain" => (2, None),
+                        "avant-hier" => (-2, None),
+                        "demain" => (1, None),
+                        "hier" => (-1, None),
+                        "ce soir" => (0, at(20, 0)),
+                        "ce matin" => (0, at(9, 0)),
+                        "ce midi" => (0, at(12, 0)),
+                        "cet apres-midi" => (0, at(14, 0)),
+                        _ => (0, None),
+                    };
+                    date = Some(today + Duration::days(d));
+                    time = t;
+                }
+                3 => {
+                    let k = if s(1) == "dans" { 1 } else { -1 };
+                    let days = if s(3).starts_with("sem") { 7 } else if s(3) == "mois" { 30 } else { 1 };
+                    date = Some(today + Duration::days(k * n(2) as i64 * days));
+                }
+                4 => {
+                    let i = DAYS.split('|').position(|d| d == s(2)).unwrap_or(0) as i64;
+                    let now = today.weekday().num_days_from_monday() as i64;
+                    let back = s(3).contains("dernier") || s(3).contains("passe") || (!future && !s(3).contains("prochain"));
+                    let d = if back { -((now - i - 1).rem_euclid(7) + 1) } else { (i - now - 1).rem_euclid(7) + 1 };
+                    date = Some(today + Duration::days(d));
+                }
+                _ if s(3).is_empty() => {
+                    // « le 24 » : le plus proche dans le bon sens.
+                    let (mut y, mut m) = (today.year(), today.month());
+                    for _ in 0..3 {
+                        let d = NaiveDate::from_ymd_opt(y, m, n(2));
+                        if let Some(d) = d.filter(|d| if future { *d >= today } else { *d <= today }) {
+                            date = Some(d);
+                            break;
+                        }
+                        (y, m) = match (future, m) {
+                            (true, 12) => (y + 1, 1),
+                            (true, m) => (y, m + 1),
+                            (false, 1) => (y - 1, 12),
+                            (false, m) => (y, m - 1),
+                        };
+                    }
+                }
+                _ => {}
+            }
+            if let Some(date) = date {
+                best = Some((a, b, Found { date, origin, time }));
+            }
+        }
+        let (a, b, f) = best?;
+        self.blank(a, b);
+        Some(f)
+    }
+
+    /// Heure de début, heure de fin, durée en minutes.
+    fn time(&mut self) -> (Option<NaiveTime>, Option<NaiveTime>, Option<i64>) {
+        let num = |s: &Option<String>| s.as_ref().and_then(|s| s.parse::<u32>().ok());
+        let minutes = self.take(&LASTS).map(|g| {
+            let n = num(&g[1]).unwrap_or(0) as i64;
+            if g[2].as_deref().unwrap_or("").starts_with('h') { n * 60 + num(&g[3]).unwrap_or(0) as i64 } else { n }
+        });
+        if let Some(g) = self.take(&RANGE) {
+            return (at(num(&g[1]).unwrap_or(99), num(&g[2]).unwrap_or(0)), at(num(&g[3]).unwrap_or(99), num(&g[4]).unwrap_or(0)), minutes);
+        }
+        let mut t = self.take(&TIME).and_then(|g| at(num(&g[1]).unwrap_or(99), num(&g[2]).unwrap_or(0)));
+        let part = self.take(&MOMENT).and_then(|g| g[1].clone());
+        if let (Some(x), Some(p)) = (t, &part) {
+            // « 8 heures du soir ».
+            if p.starts_with("soir") && chrono::Timelike::hour(&x) < 12 {
+                t = Some(x + Duration::hours(12));
+            }
+        }
+        let t = t
+            .or_else(|| self.take(&NOON).and_then(|g| at(if g[1].as_deref() == Some("midi") { 12 } else { 0 }, 0)))
+            .or(match part.as_deref() {
+                Some("matin" | "matinee") => at(9, 0),
+                Some("apres-midi") => at(14, 0),
+                Some(_) => at(20, 0),
+                None => None,
+            });
+        (t, None, minutes)
+    }
+
+    fn amount(&mut self) -> Option<i64> {
+        let g = self.take(&AMOUNT)?;
+        let whole: i64 = g[1].as_ref()?.replace(' ', "").parse().ok()?;
+        let cents = g[2].clone().or(g[3].clone()).map(|c| format!("{c:0<2}")).and_then(|c| c.parse::<i64>().ok()).unwrap_or(0);
+        whole.checked_mul(100)?.checked_add(cents).filter(|c| *c > 0 && *c < 100_000_000_00)
+    }
+
+    /// Ce qui reste, sans les mots de liaison de chaque côté.
+    fn label(&self, lead: &[&str]) -> String {
+        const LINK: &[&str] = &[
+            "jarvis", "ok", "okay", "alors", "euh", "non", "oui", "te", "tu", "peux", "peux-tu", "pourrais", "pouvez", "pouvez-vous", "vous", "veux", "voudrais", "je", "moi", "me", "que", "qu", "un", "une",
+            "le", "la", "les", "l", "de", "du", "des", "d", "mon", "ma", "mes", "ce", "cette", "nouveau", "nouvelle", "nouvel", "appele", "appelee", "intitule", "intitulee", "nomme", "qui", "s", "il", "faut", "est-ce", "a", "au", "aux",
+            "en", "pour", "dans", "sur", "avec", "et", "mets", "met", "mettre", "mets-moi", "ajoute-moi", "note-moi", "j", "ai", "vers", "passe", "derniere", "dernier", "categorie",
+        ];
+        let text: String = self.orig.iter().collect();
+        let words: Vec<(String, String)> = text
+            .split_whitespace()
+            .flat_map(|w| {
+                // « d'essence » : la liaison se retire sans abîmer le mot.
+                match w.split_once('\'') {
+                    Some((a, b)) if a.chars().count() <= 2 && !b.is_empty() => vec![(format!("{a}'"), norm(a)), (b.to_string(), norm(b))],
+                    _ => vec![(w.to_string(), norm(w))],
+                }
+            })
+            .map(|(o, n)| (o, n.trim_matches(|c: char| !c.is_alphanumeric()).to_string()))
+            .collect();
+        let verbs = |n: &str| ADD.contains(&n) || REMOVE.contains(&n) || EDIT.contains(&n);
+        let loose = |n: &str| n.is_empty() || LINK.contains(&n);
+        let a = words.iter().position(|(_, n)| !(loose(n) || verbs(n) || lead.contains(&n.as_str()))).unwrap_or(words.len());
+        let b = words.iter().rposition(|(_, n)| !loose(n)).map(|i| i + 1).unwrap_or(0).max(a);
+        let joined = words[a..b].iter().map(|(o, _)| o.as_str()).collect::<Vec<_>>().join(" ").replace("' ", "'");
+        joined.trim_matches(|c: char| !(c.is_alphanumeric() || matches!(c, '(' | ')' | '!' | '+'))).to_string()
+    }
+}
+
+/// Date sans année : la plus proche dans le bon sens.
+fn pick(today: NaiveDate, future: bool, year: Option<i32>, m: u32, d: u32) -> Option<NaiveDate> {
+    if let Some(y) = year {
+        return NaiveDate::from_ymd_opt(y, m, d);
+    }
+    let this = NaiveDate::from_ymd_opt(today.year(), m, d)?;
+    match future {
+        true if this < today => NaiveDate::from_ymd_opt(today.year() + 1, m, d),
+        false if this > today => NaiveDate::from_ymd_opt(today.year() - 1, m, d),
+        _ => Some(this),
+    }
+}
+
+const TX_LEAD: &[&str] = &[
+    "depense", "depenses", "depensé", "transaction", "transactions", "operation", "operations", "achat", "paiement", "revenu", "revenus", "paye", "recu", "chez", "somme", "montant", "euros", "euro", "cote", "epargne",
+];
+const EVENT_LEAD: &[&str] = &["evenement", "evenements", "agenda", "planning", "calendrier", "rappel", "creneau"];
+const MEETING: &[&str] = &["rendez-vous", "rdv"];
+
+fn target(ph: &Phrase, p: &str, cents: Option<i64>, date: Option<NaiveDate>, event: bool) -> Target {
+    let lead: Vec<&str> = if event { [EVENT_LEAD, MEETING, &["chez"]].concat() } else { [TX_LEAD, EVENT_LEAD, MEETING].concat() };
+    let mut text = ph.label(&lead);
+    if text.is_empty() && event && is(p, &["reunion"]) {
+        text = "réunion".into();
+    }
+    Target { text, cents, date, last: is(p, &["derniere", "dernier"]) }
+}
+
+fn expense_category(p: &str) -> Option<&'static str> {
+    intent::category(p).map(|(id, _)| id)
+}
+
+fn capital(s: &str) -> String {
+    super::tools::capital(s)
+}
+
+// ---------------- Ordres ----------------
+
+pub fn parse(q: &str, today: NaiveDate) -> Vec<Request> {
+    // Deux ordres en un, chacun avec son verbe : « ajoute… et supprime… ».
+    static AND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s+(?:et|puis)\s+(?:puis\s+|aussi\s+)?").expect("motif valide"));
+    let parts: Vec<&str> = AND.split(q).collect();
+    if parts.len() > 1 {
+        let found: Vec<Option<Request>> = parts.iter().map(|x| parse_one(x, today)).collect();
+        if found.iter().all(Option::is_some) {
+            return found.into_iter().flatten().take(4).collect();
+        }
+    }
+    parse_one(q, today).into_iter().collect()
+}
+
+fn parse_one(q: &str, today: NaiveDate) -> Option<Request> {
+    let digits = with_digits(q);
+    let p = flat(&digits);
+    let plain = p.trim().trim_start_matches("ok ").trim_start_matches("jarvis ").to_string();
+    if UNDO.is_match(&plain) {
+        return Some(Request::Undo);
+    }
+    if is(&p, &["combien", "quand", "pourquoi", "quel", "quelle", "quels", "quelles"]) {
+        return None;
+    }
+    if let Some(m) = media(&p) {
+        return Some(Request::Media(m));
+    }
+    let set = is(&p, &["mets", "met", "mettre", "passe", "passer", "fixe", "fixer", "definis", "augmente", "baisse"]);
+    let (add, remove) = (verb(&p, ADD), verb(&p, REMOVE));
+    // « Mets la dépense Amazon dans la catégorie loisirs » : une modification, pas un ajout.
+    let edit = verb(&p, EDIT) || (set && !add && is(&p, &["categorie", "la depense", "ma depense", "la transaction", "l operation"]));
+
+    if is(&p, &["budget", "budgets"]) && (set || add || remove || edit) {
+        let mut ph = Phrase::new(q);
+        let cents = if remove { Some(0) } else { ph.amount() };
+        return Some(Request::Budget { category: expense_category(&p), cents });
+    }
+    if let Some(s) = setting(&p) {
+        return Some(s);
+    }
+    if let Some(x) = page(&p) {
+        return Some(Request::Page(x));
+    }
+
+    let money = is(&p, MONEY) || is(&p, &["euro", "euros", "balles"]) || digits.contains('€');
+    let event = is(&p, EVENTS) || EVENTS.iter().any(|e| p.contains(&format!(" {e}s ")));
+    let mut ph = Phrase::new(q);
+    ph.take(&DIARY);
+    while ph.take(&PLEASE).is_some() {}
+
+    if remove && !(is(&p, &["mode", "theme"])) {
+        let date = ph.date(today, event || !money).map(|f| f.date);
+        if event {
+            ph.time();
+            return Some(Request::RemoveEvent(target(&ph, &p, None, date, true)));
+        }
+        let cents = ph.amount();
+        let t = target(&ph, &p, cents, date, false);
+        if money {
+            return Some(Request::RemoveTx(t));
+        }
+        return (!t.text.is_empty()).then_some(Request::Remove(t));
+    }
+
+    if edit && (money || is(&p, &["categorie"])) && !verb(&p, MOVE) {
+        let category = ph.take(&IN_CATEGORY).and_then(|g| g[1].clone()).and_then(|c| expense_category(&c));
+        let (a, b) = (ph.date(today, false), ph.date(today, false));
+        let (old_date, new_date) = match (a, b) {
+            (Some(a), Some(b)) => (Some(a.date), Some(b.date)),
+            (Some(a), None) if a.origin || ph.find(&AMOUNT).is_some() || category.is_some() => (Some(a.date), None),
+            (Some(a), None) => (None, Some(a.date)),
+            _ => (None, None),
+        };
+        let (x, y) = (ph.amount(), ph.amount());
+        let (old, new) = if y.is_some() { (x, y) } else { (None, x) };
+        return Some(Request::EditTx { target: target(&ph, &p, old, old_date, false), cents: new, category, date: new_date });
+    }
+    if edit {
+        let shift = ph.take(&SHIFT).map(|g| {
+            let n = g[1].as_ref().and_then(|n| n.parse::<i64>().ok()).unwrap_or(0);
+            let unit = match g[2].as_deref().unwrap_or("") {
+                u if u.starts_with('h') => 60,
+                u if u.starts_with("jour") => 1440,
+                u if u.starts_with("sem") => 10_080,
+                _ => 1,
+            };
+            if is(&p, &["avance", "avancer"]) { -n * unit } else { n * unit }
+        });
+        let (a, b) = (ph.date(today, true), ph.date(today, true));
+        let (time, _, _) = ph.time();
+        let (old, new) = match (a, b) {
+            (Some(a), Some(b)) => (Some(a.date), Some(b)),
+            (Some(a), None) if a.origin => (Some(a.date), None),
+            (a, _) => (None, a),
+        };
+        let time = time.or(new.as_ref().and_then(|n| n.time));
+        let known = event || verb(&p, MOVE);
+        if !known || (shift.is_none() && time.is_none() && new.is_none()) {
+            return None;
+        }
+        return Some(Request::MoveEvent { target: target(&ph, &p, None, old, true), date: new.map(|n| n.date), time, shift });
+    }
+
+    // « Mets 50 euros de côté », « mets un rendez-vous demain ».
+    let aside = is(&p, &["cote", "epargne"]);
+    if !(add || (is(&p, &["mets", "met", "mettre"]) && (event || aside))) {
+        return None;
+    }
+    if money && !(event && ph.find(&AMOUNT).is_none()) {
+        let category = ph.take(&IN_CATEGORY).and_then(|g| g[1].clone()).and_then(|c| expense_category(&c)).or_else(|| expense_category(&p));
+        let date = ph.date(today, false).map(|f| f.date).unwrap_or(today);
+        let cents = ph.amount();
+        let kind = if aside { "saving" } else if is(&p, &["revenu", "revenus", "salaire", "recu", "gagne", "remboursement", "touche"]) { "income" } else { "expense" };
+        let category = match kind {
+            "expense" => category,
+            "income" if is(&p, &["salaire"]) => Some("salaire"),
+            "income" if is(&p, &["remboursement"]) => Some("remboursement"),
+            _ => None,
+        };
+        return Some(Request::AddTx { kind, cents, category, label: capital(&ph.label(TX_LEAD)), date });
+    }
+    let found = ph.date(today, true);
+    let (time, end, minutes) = ph.time();
+    // Sans mot d'agenda, une date passée ou absente ne suffit pas à en faire un événement.
+    if !event && time.is_none() && found.as_ref().map(|f| f.date < today).unwrap_or(true) {
+        return None;
+    }
+    let mut title = capital(&ph.label(EVENT_LEAD));
+    if norm(&title).starts_with("rdv") {
+        title = format!("Rendez-vous{}", &title[3..]);
+    }
+    Some(Request::AddEvent { title, date: found.as_ref().map(|f| f.date), time: time.or(found.and_then(|f| f.time)), end, minutes })
+}
+
+fn media(p: &str) -> Option<MediaAsk> {
+    if is(p, &["voix"]) {
+        return None;
+    }
+    let song = is(p, &["musique", "chanson", "titre", "morceau", "piste", "video", "son", "lecture"]);
+    let act = is(p, &["mets", "met", "mettre", "passe", "passer", "va", "lance", "change"]);
+    if is(p, &["pause"]) && (act || song || p.split_whitespace().count() <= 2) || (song && is(p, &["arrete", "stoppe", "stop", "coupe"])) {
+        return Some(MediaAsk::Pause);
+    }
+    if is(p, &["suivante", "suivant"]) && (song || act) {
+        return Some(MediaAsk::Next);
+    }
+    if is(p, &["precedente", "precedent"]) && song {
+        return Some(MediaAsk::Previous);
+    }
+    if is(p, &["volume", "son", "musique"]) {
+        let n = || PERCENT.captures(p.trim()).and_then(|c| c[1].parse::<i64>().ok()).filter(|n| *n <= 100);
+        let (up, down) = (is(p, &["monte", "monter", "augmente", "augmenter", "plus fort"]), is(p, &["baisse", "baisser", "diminue", "moins fort"]));
+        if up || down {
+            // « Baisse le volume à 30 » vise un niveau, « baisse de 10 » une variation.
+            return Some(match n() {
+                Some(n) if is(p, &["a", "a la moitie"]) => MediaAsk::Volume(n),
+                Some(n) => MediaAsk::Louder(if up { n } else { -n }),
+                None => MediaAsk::Louder(if up { 15 } else { -15 }),
+            });
+        }
+        if is(p, &["volume", "son"]) && is(p, &["mets", "met", "mettre", "passe", "regle"]) {
+            return n().map(MediaAsk::Volume);
+        }
+    }
+    if song && is(p, &["reprends", "reprendre", "relance", "remets", "lance", "mets", "play"]) && !is(p, &["volume", "son"]) {
+        return Some(MediaAsk::Play);
+    }
+    None
+}
+
+fn page(p: &str) -> Option<&'static str> {
+    if !(is(p, &["ouvre", "ouvrir", "va", "retourne"]) || (is(p, &["affiche", "montre"]) && is(p, &["page"]))) {
+        return None;
+    }
+    const PAGES: &[(&str, &[&str])] = &[
+        ("home", &["accueil"]),
+        ("business", &["business", "boutique", "shopify"]),
+        ("finances", &["finances", "finance"]),
+        ("agenda", &["agenda", "planning", "calendrier"]),
+        ("pc", &["pc"]),
+        ("media", &["media", "musique"]),
+        ("settings", &["parametres", "reglages"]),
+    ];
+    PAGES.iter().find(|(_, k)| is(p, k)).map(|(id, _)| *id)
+}
+
+fn setting(p: &str) -> Option<Request> {
+    let on = is(p, &["active", "activer", "reactive", "allume", "remets", "mets", "met", "mettre"]);
+    let off = is(p, &["desactive", "desactiver", "coupe", "couper", "enleve", "enlever", "retire", "arrete", "eteins"]);
+    let act = on || off || is(p, &["passe", "passer", "change", "changer", "modifie", "regle"]);
+    if !act {
+        return None;
+    }
+    let make = |area, key, value: Value, label, shown: &str| Some(Request::Setting { area, key, value, label, shown: shown.into() });
+    if is(p, &["theme", "mode", "en"]) {
+        if is(p, &["sombre", "fonce", "nuit"]) {
+            return make("ui", "theme", json!("dark"), "Thème", "Sombre");
+        }
+        if is(p, &["clair"]) {
+            return make("ui", "theme", json!("light"), "Thème", "Clair");
+        }
+    }
+    if is(p, &["couleur", "accent", "accentuation"]) {
+        const COLORS: &[(&[&str], &str, &str)] = &[
+            (&["pervenche", "violet", "violette", "mauve"], "#a5b0ff", "Pervenche"),
+            (&["glacier", "bleu", "bleue"], "#8fd8ff", "Glacier"),
+            (&["menthe", "vert", "verte"], "#7ee2b8", "Menthe"),
+            (&["ambre", "orange", "jaune"], "#ffc978", "Ambre"),
+            (&["rose"], "#ff9ec4", "Rose"),
+            (&["argent", "gris", "grise", "blanc"], "#d9dbe2", "Argent"),
+        ];
+        let (_, hex, name) = COLORS.iter().find(|(k, ..)| is(p, k))?;
+        return make("ui", "accent", json!(hex), "Couleur d'accentuation", name);
+    }
+    if is(p, &["animations", "animation"]) {
+        if is(p, &["reduites", "reduis", "moins"]) {
+            return make("ui", "motion", json!("reduced"), "Animations", "Réduites");
+        }
+        return make("ui", "motion", json!(if off { "off" } else { "full" }), "Animations", if off { "Désactivées" } else { "Activées" });
+    }
+    let number = || PERCENT.captures(p.trim()).and_then(|c| c[1].parse::<i64>().ok());
+    if is(p, &["voix"]) && is(p, &["volume"]) {
+        let n = number()?.clamp(10, 100);
+        return make("voice", "volume", json!(n as f64 / 100.0), "Volume de la voix", &format!("{n} %"));
+    }
+    if is(p, &["taille"]) && is(p, &["interface", "texte", "pulse"]) {
+        let n = number()?.clamp(85, 120);
+        return make("ui", "scale", json!(n as f64 / 100.0), "Taille de l'interface", &format!("{n} %"));
+    }
+    if on == off {
+        return None;
+    }
+    let state = if on { "Activé" } else { "Désactivé" };
+    if is(p, &["notifications", "notification"]) {
+        return make("ui", "notifications", json!(on), "Notifications", if on { "Activées" } else { "Désactivées" });
+    }
+    if p.contains(" mode jeu ") {
+        return make("ui", "gameMode", json!(on), "Mode jeu", state);
+    }
+    if p.contains(" mises a jour auto") || p.contains(" mise a jour auto") {
+        return make("ui", "autoUpdate", json!(on), "Mises à jour automatiques", if on { "Activées" } else { "Désactivées" });
+    }
+    if p.contains(" mot d activation ") {
+        return make("voice", "wake", json!(on), "Mot d'activation « OK Jarvis »", state);
+    }
+    if p.contains(" reponse vocale ") || p.contains(" reponses vocales ") || (off && is(p, &["voix"])) {
+        return make("voice", "reply", json!(on), "Répondre à voix haute", state);
+    }
+    None
+}
+
+// ---------------- Avec l'IA locale ----------------
+
+/// Morceaux que l'IA doit recopier de la phrase, sans les interpréter.
+pub fn fields_schema() -> Value {
+    let s = json!({ "type": "string" });
+    json!({
+        "type": "object",
+        "properties": {
+            "action": { "type": "string", "enum": ["ajouter_transaction", "supprimer_transaction", "modifier_transaction", "ajouter_evenement", "supprimer_evenement", "deplacer_evenement", "aucune"] },
+            "type": { "type": "string", "enum": ["depense", "revenu", "epargne", ""] },
+            "nom": s, "montant": s, "categorie": s, "date": s, "heure": s, "nouveau_montant": s, "nouvelle_date": s, "nouvelle_heure": s
+        },
+        "required": ["action", "type", "nom", "montant", "categorie", "date", "heure", "nouveau_montant", "nouvelle_date", "nouvelle_heure"]
+    })
+}
+
+pub fn from_fields(v: &Value, question: &str, today: NaiveDate) -> Option<Request> {
+    let mut allowed = Allowed::default();
+    allowed.add(question);
+    allowed.add(&with_digits(question));
+    // Un nombre absent de la phrase a été inventé : le champ est ignoré.
+    let field = |k: &str| v[k].as_str().map(str::trim).filter(|s| !s.is_empty() && allowed.unknown(s).is_empty()).map(String::from);
+    let amount = |k: &str| {
+        field(k).and_then(|s| {
+            let s = if norm(&s).contains("eur") || s.contains('€') { s } else { format!("{s} €") };
+            Phrase::new(&s).amount()
+        })
+    };
+    let date = |k: &str, future: bool| field(k).and_then(|s| Phrase::new(&s).date(today, future)).map(|f| f.date);
+    let time = |k: &str| field(k).and_then(|s| Phrase::new(&s).time().0);
+    let name = field("nom").unwrap_or_default();
+    let category = field("categorie").and_then(|c| expense_category(&c));
+    let target = |event: bool| Target { text: name.clone(), cents: amount("montant"), date: date("date", event), last: is(&flat(question), &["derniere", "dernier"]) };
+    Some(match v["action"].as_str()? {
+        "ajouter_transaction" => {
+            let kind = match v["type"].as_str() {
+                Some("revenu") => "income",
+                Some("epargne") => "saving",
+                _ => "expense",
+            };
+            Request::AddTx { kind, cents: amount("montant"), category: category.filter(|_| kind == "expense"), label: capital(&name), date: date("date", false).unwrap_or(today) }
+        }
+        "supprimer_transaction" => Request::RemoveTx(target(false)),
+        "modifier_transaction" => Request::EditTx { target: target(false), cents: amount("nouveau_montant"), category, date: date("nouvelle_date", false) },
+        "ajouter_evenement" => Request::AddEvent { title: capital(&name), date: date("date", true), time: time("heure"), end: None, minutes: None },
+        "supprimer_evenement" => Request::RemoveEvent(Target { cents: None, ..target(true) }),
+        "deplacer_evenement" => {
+            let (d, t) = (date("nouvelle_date", true), time("nouvelle_heure"));
+            if d.is_none() && t.is_none() {
+                return None;
+            }
+            Request::MoveEvent { target: Target { cents: None, ..target(true) }, date: d, time: t, shift: None }
+        }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(s: &str) -> NaiveDate {
+        s.parse().unwrap()
+    }
+    /// Mardi 22 décembre 2026.
+    fn p(q: &str) -> Option<Request> {
+        let mut r = parse(q, d("2026-12-22"));
+        assert!(r.len() < 2, "{q} : {r:?}");
+        r.pop()
+    }
+    fn tx(kind: &'static str, cents: i64, category: Option<&'static str>, label: &str, date: &str) -> Option<Request> {
+        Some(Request::AddTx { kind, cents: Some(cents), category, label: label.into(), date: d(date) })
+    }
+    fn ev(title: &str, date: &str, time: Option<(u32, u32)>) -> Option<Request> {
+        Some(Request::AddEvent { title: title.into(), date: Some(d(date)), time: time.and_then(|(h, m)| at(h, m)), end: None, minutes: None })
+    }
+    fn t(text: &str) -> Target {
+        Target { text: text.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn adds_transactions() {
+        for (q, want) in [
+            ("Ajoute une dépense de 25 euros au restaurant hier", tx("expense", 2500, Some("restaurants"), "Restaurant", "2026-12-21")),
+            ("OK Jarvis, ajoute une transaction de 12,50 € chez Amazon", tx("expense", 1250, None, "Amazon", "2026-12-22")),
+            ("ajoute vingt-cinq euros de courses lundi", tx("expense", 2500, Some("alimentation"), "Courses", "2026-12-21")),
+            ("Note que j'ai dépensé 8 euros 40 en transport le 3 décembre", tx("expense", 840, Some("transport"), "Transport", "2026-12-03")),
+            ("rajoute le kebab d'hier pour 9 balles", tx("expense", 900, None, "Kebab", "2026-12-21")),
+            ("ajoute un revenu de 1 200 euros, salaire", tx("income", 120000, Some("salaire"), "Salaire", "2026-12-22")),
+            ("mets 50 euros de côté", tx("saving", 5000, None, "", "2026-12-22")),
+            ("Tu peux ajouter une dépense de soixante-quinze euros pour le cadeau de Léa ?", tx("expense", 7500, None, "Cadeau de Léa", "2026-12-22")),
+            ("ajoute une dépense de 30 € dans la catégorie loisirs pour le cinéma le 24/11", tx("expense", 3000, Some("loisirs"), "Cinéma", "2026-11-24")),
+        ] {
+            assert_eq!(p(q), want, "{q}");
+        }
+        assert!(matches!(p("ajoute une dépense au restaurant"), Some(Request::AddTx { cents: None, .. })));
+    }
+
+    #[test]
+    fn adds_events() {
+        for (q, want) in [
+            ("Ajoute un rendez-vous chez le dentiste demain à 15h", ev("Rendez-vous chez le dentiste", "2026-12-23", Some((15, 0)))),
+            ("ajoute réunion fournisseur vendredi à 9 h 30 dans mon agenda", ev("Réunion fournisseur", "2026-12-25", Some((9, 30)))),
+            ("mets un rdv coiffeur le 5 janvier à quinze heures", ev("Rendez-vous coiffeur", "2027-01-05", Some((15, 0)))),
+            ("Ajoute à mon planning repas de Noël le 25 décembre", ev("Repas de Noël", "2026-12-25", None)),
+            ("ajoute un événement cinéma ce soir", ev("Cinéma", "2026-12-22", Some((20, 0)))),
+            ("planifie sport après-demain matin", ev("Sport", "2026-12-24", Some((9, 0)))),
+            ("ajoute un rendez-vous banque dans deux semaines à midi", ev("Rendez-vous banque", "2027-01-05", Some((12, 0)))),
+        ] {
+            assert_eq!(p(q), want, "{q}");
+        }
+        assert_eq!(
+            p("ajoute une réunion mercredi de 14h à 16h"),
+            Some(Request::AddEvent { title: "Réunion".into(), date: Some(d("2026-12-23")), time: at(14, 0), end: at(16, 0), minutes: None })
+        );
+        assert_eq!(p("rajoute le kebab d'hier"), None, "ni montant ni agenda : à préciser");
+        assert!(matches!(p("ajoute sport demain à 18h pendant 2 heures"), Some(Request::AddEvent { minutes: Some(120), .. })));
+    }
+
+    #[test]
+    fn removes_and_edits() {
+        for (q, want) in [
+            ("Supprime la dépense Sushi", Request::RemoveTx(t("Sushi"))),
+            ("enlève la transaction de 32 euros d'hier", Request::RemoveTx(Target { cents: Some(3200), date: Some(d("2026-12-21")), ..t("") })),
+            ("supprime ma dernière dépense", Request::RemoveTx(Target { last: true, ..t("") })),
+            ("annule mon rendez-vous chez le dentiste", Request::RemoveEvent(t("dentiste"))),
+            ("supprime le rendez-vous de demain", Request::RemoveEvent(Target { date: Some(d("2026-12-23")), ..t("") })),
+            ("supprime le repas de Noël de mon agenda", Request::RemoveEvent(t("repas de Noël"))),
+            ("supprime Netflix", Request::Remove(t("Netflix"))),
+            ("change la dépense Sushi à 30 euros", Request::EditTx { target: t("Sushi"), cents: Some(3000), category: None, date: None }),
+            ("mets la dépense Amazon dans la catégorie loisirs", Request::EditTx { target: t("Amazon"), cents: None, category: Some("loisirs"), date: None }),
+            ("décale le dentiste à vendredi 16h", Request::MoveEvent { target: t("dentiste"), date: Some(d("2026-12-25")), time: at(16, 0), shift: None }),
+            ("décale mon rendez-vous de demain à 17h", Request::MoveEvent { target: Target { date: Some(d("2026-12-23")), ..t("") }, date: None, time: at(17, 0), shift: None }),
+            ("avance la réunion d'une heure", Request::MoveEvent { target: t("réunion"), date: None, time: None, shift: Some(-60) }),
+            ("reporte le dentiste de deux jours", Request::MoveEvent { target: t("dentiste"), date: None, time: None, shift: Some(2880) }),
+            ("mets le budget restaurants à 150 euros", Request::Budget { category: Some("restaurants"), cents: Some(15000) }),
+            ("supprime le budget loisirs", Request::Budget { category: Some("loisirs"), cents: Some(0) }),
+            ("annule", Request::Undo),
+            ("Jarvis, annule ça", Request::Undo),
+        ] {
+            assert_eq!(p(q), Some(want), "{q}");
+        }
+    }
+
+    #[test]
+    fn controls_pulse() {
+        for (q, want) in [
+            ("mets en pause", MediaAsk::Pause),
+            ("coupe la musique", MediaAsk::Pause),
+            ("musique suivante", MediaAsk::Next),
+            ("passe à la chanson suivante", MediaAsk::Next),
+            ("mets le volume à 30 %", MediaAsk::Volume(30)),
+            ("baisse le son", MediaAsk::Louder(-15)),
+            ("monte le volume de 10", MediaAsk::Louder(10)),
+            ("relance la musique", MediaAsk::Play),
+        ] {
+            assert_eq!(p(q), Some(Request::Media(want)), "{q}");
+        }
+        for (q, key, value) in [
+            ("mets le thème clair", "theme", json!("light")),
+            ("passe en mode sombre", "theme", json!("dark")),
+            ("change la couleur en vert", "accent", json!("#7ee2b8")),
+            ("désactive les animations", "motion", json!("off")),
+            ("désactive les notifications", "notifications", json!(false)),
+            ("active le mode jeu", "gameMode", json!(true)),
+            ("désactive le mot d'activation", "wake", json!(false)),
+            ("mets le volume de ta voix à 50 %", "volume", json!(0.5)),
+        ] {
+            assert!(matches!(p(q), Some(Request::Setting { key: k, value: v, .. }) if k == key && v == value), "{q} : {:?}", p(q));
+        }
+        assert_eq!(p("ouvre l'agenda"), Some(Request::Page("agenda")));
+        assert_eq!(p("ouvre les paramètres"), Some(Request::Page("settings")));
+    }
+
+    #[test]
+    fn leaves_questions_alone() {
+        for q in [
+            "Combien j'ai dépensé en restaurants ce mois-ci ?",
+            "Donne-moi l'actu de mes stats",
+            "Qu'est-ce qui a changé depuis hier ?",
+            "Quels sont mes rendez-vous de la semaine ?",
+            "Les derniers buffs et nerfs de Luna Snow",
+            "Montre mon agenda",
+            "Mon PC chauffe ?",
+            "Le planning de demain",
+            "J'ai ajouté combien de dépenses ?",
+        ] {
+            assert_eq!(p(q), None, "{q}");
+            assert!(!wants_action(q), "{q}");
+        }
+        for q in ["ouvre Spotify", "supprime tout", "tu peux modifier mon salaire ?", "Ajoute un truc"] {
+            assert!(wants_action(q), "{q}");
+        }
+    }
+
+    #[test]
+    fn handles_two_orders_and_consent() {
+        let r = parse("Ajoute une dépense de 10 euros chez Lidl et supprime mon rendez-vous dentiste", d("2026-12-22"));
+        assert!(matches!(&r[..], [Request::AddTx { .. }, Request::RemoveEvent(_)]), "{r:?}");
+        // « et » dans un libellé : un seul ordre.
+        assert_eq!(p("ajoute une dépense de 20 euros pain et fromage"), tx("expense", 2000, None, "Pain et fromage", "2026-12-22"));
+        for (q, want) in [("Oui.", Some(true)), ("Jarvis, oui confirme", Some(true)), ("vas-y", Some(true)), ("Non", Some(false)), ("non annule", Some(false)), ("oui mais demain", None), ("Combien ?", None), ("ok jarvis", Some(true))] {
+            assert_eq!(consent(q), want, "{q}");
+        }
+    }
+
+    #[test]
+    fn distrusts_the_model() {
+        let today = d("2026-12-22");
+        let f = |q: &str, v: Value| from_fields(&v, q, today);
+        let v = json!({"action": "ajouter_transaction", "type": "depense", "nom": "sushis", "montant": "32", "categorie": "restaurants", "date": "hier", "heure": ""});
+        assert_eq!(f("rajoute-moi les sushis d'hier, 32 balles", v.clone()), tx("expense", 3200, Some("restaurants"), "Sushis", "2026-12-21"));
+        // Montant absent de la phrase : ignoré, il sera redemandé.
+        assert!(matches!(f("rajoute-moi les sushis d'hier", v), Some(Request::AddTx { cents: None, .. })));
+        assert_eq!(f("x", json!({"action": "aucune"})), None);
+        assert_eq!(f("x", json!({"action": "deplacer_evenement", "nom": "dentiste"})), None);
+    }
+}

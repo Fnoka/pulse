@@ -1,7 +1,7 @@
 //! Consultations mises à la disposition de Jarvis.
 //!
-//! Chaque fonction déclare son accès. Cette version n'exécute que les lectures : une future
-//! fonction « action » sera refusée ici tant qu'une confirmation n'aura pas été prévue.
+//! Chaque fonction déclare son accès, et seules les lectures sont exécutées ici. Ce qui modifie
+//! quelque chose passe par `command` et `actions`, après validation par l'utilisateur.
 use super::facts::{change, date, duration, gigabytes, money, money_diff, number, plural, Block};
 use super::intent::{self, Call, Period};
 use super::{brief, steam};
@@ -19,7 +19,7 @@ use tauri::{AppHandle, Manager};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Access {
     Read,
-    /// Réservé aux prochaines versions (créer un événement, lancer une application…).
+    /// Jamais proposé à une IA : les actions passent par `command` et `actions`, avec validation.
     #[allow(dead_code)]
     Action,
 }
@@ -126,7 +126,7 @@ pub fn schema() -> Value {
 pub async fn run(app: &AppHandle, call: &Call) -> AppResult<Block> {
     let tool = find(&call.name).ok_or_else(|| AppError::msg(format!("Consultation inconnue : {}", call.name)))?;
     if tool.access != Access::Read {
-        return Err(AppError::msg("Jarvis ne peut rien modifier dans cette version."));
+        return Err(AppError::msg("Une IA ne peut rien modifier."));
     }
     let arg = |k: &str| call.args[k].as_str().map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("null")).map(String::from);
     let today = Local::now().date_naive();

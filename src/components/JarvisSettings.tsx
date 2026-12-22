@@ -1,4 +1,4 @@
-import { Activity, CircleCheck, Download, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { Activity, CircleCheck, Download, RefreshCw, Sparkles, Trash2, Wand2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, invoke, isTauri, listen, openExternal } from "../lib/ipc";
 import { useApp } from "../lib/store";
@@ -196,7 +196,7 @@ export function JarvisSettings() {
       <CardTitle icon={<Activity size={15} />} right={<button className="btn ghost sm" disabled={!isTauri || !s.config.enabled} onClick={() => invoke("jarvis_open").catch(fail)}>Ouvrir la barre</button>}>
         Assistant
       </CardTitle>
-      <Row label="Assistant activé" hint="Il lit vos données pour répondre, sans jamais rien modifier">
+      <Row label="Assistant activé" hint="Il lit vos données pour répondre, et ne modifie rien sans votre accord">
         <Switch on={s.config.enabled} onChange={(v) => change({ enabled: v })} label="Assistant activé" />
       </Row>
       <Row label="Raccourci" hint={s.shortcutError ? <span style={{ color: "var(--warn)" }}>{s.shortcutError}</span> : "Appui court : ouvre la barre. Appui maintenu : parler à Jarvis"}>
@@ -245,6 +245,28 @@ export function JarvisSettings() {
           </Banner>
         </div>
       )}
+    </Glass>
+    <Glass delay={0.04}>
+      <CardTitle icon={<Wand2 size={15} />}>Ce que vous pouvez lui demander de faire</CardTitle>
+      <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", gap: "10px 22px", fontSize: "0.82rem", lineHeight: 1.5 }}>
+        {[
+          ["Finances", "Ajoute une dépense de 25 € au restaurant hier"],
+          ["Agenda", "Ajoute un rendez-vous dentiste demain à 15 h"],
+          ["Modifier", "Décale le dentiste à vendredi 16 h"],
+          ["Supprimer", "Supprime la dépense Sushi"],
+          ["Budgets", "Mets le budget restaurants à 150 €"],
+          ["Réglages", "Mets le thème clair, désactive les notifications"],
+          ["Musique", "Musique suivante, baisse le son"],
+          ["Revenir en arrière", "Annule"],
+        ].map(([k, v]) => (
+          <div key={k}>
+            <div className="faint" style={{ fontSize: "0.72rem" }}>{k}</div>« {v} »
+          </div>
+        ))}
+      </div>
+      <div className="faint" style={{ fontSize: "0.77rem", lineHeight: 1.5, marginTop: 12 }}>
+        Vos données ne changent qu'après votre validation, et une suppression demande toujours un clic. L'IA ne peut rien valider elle-même. Les événements de Google Agenda se modifient dans Google Agenda.
+      </div>
     </Glass>
     <ClaudeRows status={s} onChange={load} />
     </>

@@ -4,7 +4,8 @@ import { Sidebar, TitleBar } from "./components/Shell";
 import { Splash, useIntro } from "./components/Splash";
 import { Toasts } from "./components/ui";
 import { UpdateToast } from "./components/UpdateToast";
-import { isTauri } from "./lib/ipc";
+import { notify } from "./hooks/data";
+import { isTauri, listen } from "./lib/ipc";
 import { useApp, useLive } from "./lib/store";
 import type { PageId } from "./lib/types";
 import Home from "./pages/Home";
@@ -46,6 +47,18 @@ export default function App() {
     load();
     start();
   }, [load, start]);
+
+  // Jarvis a modifié quelque chose : les pages ouvertes se mettent à jour.
+  useEffect(() => {
+    const offs = [
+      listen<string>("jarvis://changed", (topic) => {
+        if (topic === "ui") useApp.getState().load();
+        else if (topic === "finance" || topic === "agenda") notify(topic);
+      }),
+      listen<PageId>("jarvis://page", (p) => useApp.getState().setPage(p)),
+    ];
+    return () => offs.forEach((o) => o.then((off) => off()));
+  }, []);
 
   // Une fois l'application affichée, les autres pages sont préchargées : la navigation est immédiate.
   useEffect(() => {

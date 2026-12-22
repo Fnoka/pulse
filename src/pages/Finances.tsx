@@ -20,7 +20,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AreaChart, Bars, Donut, Legend } from "../components/charts";
 import { KpiCard } from "../components/Kpi";
 import { Banner, CardTitle, Confirm, Empty, Glass, Modal, Seg, Switch, Tip } from "../components/ui";
-import { notify, useAsync, useFinanceSummary } from "../hooks/data";
+import { notify, useAsync, useFinanceSummary, useTopic } from "../hooks/data";
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, SAVING_CATEGORY, category } from "../lib/catalog";
 import { capitalize, cents, money, monthLabel, ym, ymd } from "../lib/format";
 import { invoke, isTauri, pickFile } from "../lib/ipc";
@@ -439,6 +439,7 @@ export default function Finances() {
   const [kindFilter, setKindFilter] = useState<"" | TxKind>("");
   const [search, setSearch] = useState("");
   const txs = useAsync(() => invoke<Transaction[]>("finance_list", { filter: { month, kind: kindFilter || null, search: search || null } }), [month, kindFilter, search]);
+  useTopic("finance", txs.reload);
   const [txModal, setTxModal] = useState<{ open: boolean; tx: Transaction | null }>({ open: false, tx: null });
   const [opening, setOpening] = useState(false);
   const [budgets, setBudgets] = useState(false);

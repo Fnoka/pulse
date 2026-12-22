@@ -24,7 +24,7 @@ pub struct Transaction {
     pub source: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TxInput {
     pub kind: String,
@@ -76,7 +76,10 @@ pub struct TxFilter {
 
 #[tauri::command]
 pub fn finance_list(db: State<'_, Db>, filter: Option<TxFilter>) -> AppResult<Vec<Transaction>> {
-    let f = filter.unwrap_or_default();
+    list(&db, filter.unwrap_or_default())
+}
+
+pub fn list(db: &Db, f: TxFilter) -> AppResult<Vec<Transaction>> {
     let mut sql = String::from(
         "SELECT id, kind, amount_cents, category, description, date, source FROM transactions WHERE 1=1",
     );
@@ -112,10 +115,22 @@ pub fn finance_list(db: State<'_, Db>, filter: Option<TxFilter>) -> AppResult<Ve
 
 #[tauri::command]
 pub fn finance_add(db: State<'_, Db>, input: TxInput) -> AppResult<Transaction> {
-    validate(&input)?;
+    let id = add(&db, &input)?;
+    Ok(Transaction {
+        id,
+        kind: input.kind,
+        amount_cents: input.amount_cents,
+        category: input.category.trim().into(),
+        description: input.description.trim().into(),
+        date: input.date,
+        source: "manual".into(),
+    })
+}
+
+pub fn add(db: &Db, input: &TxInput) -> AppResult<String> {
+    validate(input)?;
     let id = uuid::Uuid::new_v4().to_string();
-    let conn = db.0.lock();
-    conn.execute(
+    db.0.lock().execute(
         "INSERT INTO transactions(id, kind, amount_cents, category, description, date, source, created_at)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, 'manual', ?7)",
         params![
@@ -128,22 +143,17 @@ pub fn finance_add(db: State<'_, Db>, input: TxInput) -> AppResult<Transaction> 
             Local::now().to_rfc3339()
         ],
     )?;
-    Ok(Transaction {
-        id,
-        kind: input.kind,
-        amount_cents: input.amount_cents,
-        category: input.category.trim().into(),
-        description: input.description.trim().into(),
-        date: input.date,
-        source: "manual".into(),
-    })
+    Ok(id)
 }
 
 #[tauri::command]
 pub fn finance_update(db: State<'_, Db>, id: String, input: TxInput) -> AppResult<()> {
-    validate(&input)?;
-    let conn = db.0.lock();
-    let n = conn.execute(
+    update(&db, &id, &input)
+}
+
+pub fn update(db: &Db, id: &str, input: &TxInput) -> AppResult<()> {
+    validate(input)?;
+    let n = db.0.lock().execute(
         "UPDATE transactions SET kind=?2, amount_cents=?3, category=?4, description=?5, date=?6 WHERE id=?1",
         params![
             id,
@@ -227,6 +237,10 @@ pub fn finance_set_opening(db: State<'_, Db>, value: FinanceOpening) -> AppResul
 
 #[tauri::command]
 pub fn finance_set_budget(db: State<'_, Db>, category: String, limit_cents: i64) -> AppResult<()> {
+    set_budget(&db, &category, limit_cents)
+}
+
+pub fn set_budget(db: &Db, category: &str, limit_cents: i64) -> AppResult<()> {
     let conn = db.0.lock();
     if limit_cents <= 0 {
         conn.execute("DELETE FROM budgets WHERE category = ?1", params![category])?;

@@ -25,7 +25,7 @@ use tauri::{
 /// Windows refuse parfois de donner le premier plan à une application qui vient de se lancer
 /// (au démarrage de la session notamment) : un passage éclair en « toujours au premier plan »
 /// la fait passer devant les autres fenêtres, puis on rétablit le comportement normal.
-fn show_main(app: &AppHandle) {
+pub(crate) fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -238,6 +238,9 @@ pub fn run() {
             apps::app_close,
             jarvis::jarvis_ask,
             jarvis::jarvis_cancel,
+            jarvis::jarvis_action_confirm,
+            jarvis::jarvis_action_drop,
+            jarvis::jarvis_action_undo,
             jarvis::voice::voice_take,
             jarvis::voice::voice_speak,
             jarvis::voice::voice_stop,

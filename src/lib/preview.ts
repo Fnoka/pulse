@@ -163,8 +163,10 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "jarvis_claude_send": {
       await new Promise((r) => setTimeout(r, 800));
       if (a.id === "d1") return { draft: { id: "d2", question: "", system: "", web: false, followUp: true, estimate: 0.03, remaining: 4.55, items: [{ title: "Finances, cette année", on: true, lines: ["Cette année : 13 420,00 € de dépenses.", "- Dépenses « Abonnements » : 1 152,00 €"] }] } } as T;
-      return { answer: { text: "Commencez par les abonnements : 96,00 € par mois, 1 152,00 € cette année. C'est la dépense la plus facile à réduire, car elle repart toute seule chaque mois, sans vous demander votre avis.", by: "claude", note: null, blocks: [], suggest: false, sources: [{ title: "Exemple de source", url: "https://example.com" }], cost: 0.041 } } as T;
+      return { answer: { text: "Commencez par les abonnements : 96,00 € par mois, 1 152,00 € cette année. C'est la dépense la plus facile à réduire, car elle repart toute seule chaque mois, sans vous demander votre avis.", by: "claude", note: null, blocks: [], actions: [], exclusive: false, undo: null, suggest: false, sources: [{ title: "Exemple de source", url: "https://example.com" }], cost: 0.041 } } as T;
     }
+    case "jarvis_action_confirm": return { text: "Dépense de 25,00 € ajoutée.", undo: "u2" } as T;
+    case "jarvis_action_undo": return "C'est annulé, tout est revenu comme avant." as T;
     case "jarvis_configure": mem.jarvis = a.value; return null as T;
     case "jarvis_test":
       await new Promise((r) => setTimeout(r, 900));
@@ -172,7 +174,16 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "jarvis_ask": {
       await new Promise((r) => setTimeout(r, 700));
       const block = (title: string, lines: [string, string][], more = {}) => ({ title, headline: "", lines: lines.map(([label, value]) => ({ label, value })), alerts: [], excerpt: null, link: null, ...more });
-      const base = { suggest: false, sources: [], cost: null };
+      const base = { suggest: false, sources: [], cost: null, actions: [], exclusive: false, undo: null };
+      const card = (title: string, lines: [string, string][], button: string, danger = false) => ({ id: title + lines[0][1], title, lines: lines.map(([label, value]) => ({ label, value })), button, danger });
+      if (/th[eè]me/i.test(a.question)) return { ...base, by: "pulse", note: null, blocks: [], text: "C'est réglé.", undo: "u1" } as T;
+      if (/supprime/i.test(a.question))
+        return { ...base, by: "pulse", note: null, blocks: [], text: "Plusieurs opérations correspondent : laquelle faut-il supprimer ?", exclusive: true, actions: [
+          card("Supprimer : dépense", [["Montant", "32,00 €"], ["Libellé", "Sushi Shop"], ["Date", "dimanche 20 décembre 2026"]], "Supprimer", true),
+          card("Supprimer : dépense", [["Montant", "42,50 €"], ["Libellé", "Sushi Léon"], ["Date", "mercredi 2 décembre 2026"]], "Supprimer", true),
+        ] } as T;
+      if (/ajoute/i.test(a.question))
+        return { ...base, by: "pulse", note: null, blocks: [], text: "Voici ce que je vais ajouter à vos finances.", actions: [card("Ajouter : dépense", [["Montant", "25,00 €"], ["Libellé", "Restaurant"], ["Catégorie", "Restaurants"], ["Date", "lundi 21 décembre 2026"]], "Ajouter")] } as T;
       if (/buff|nerf/i.test(a.question))
         return { ...base,
           text: "Dernière mention de « Hela » dans Marvel Rivals : « Version 5.5 Patch Notes », du 18 décembre.", by: "pulse",

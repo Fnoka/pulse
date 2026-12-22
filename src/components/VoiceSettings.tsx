@@ -48,6 +48,7 @@ export function VoiceSettings() {
     const offs = [
       listen<{ progress: number; unpacking?: boolean }>("voice://install", setInstall),
       listen<number>("voice://level", (level) => setMic((m) => (m && "level" in m ? { level } : m))),
+      listen<string>("jarvis://changed", (t) => t === "voice" && load()),
       listen<{ state: string; detail: unknown }>("voice://state", (e) => {
         if (e.state === "speaking") setSpeaking(true);
         if (e.state === "idle") setSpeaking(false);

@@ -106,6 +106,20 @@ impl Ollama {
         Ok(Reply { content: message["content"].as_str().unwrap_or("").to_string(), calls, message })
     }
 
+    /// Réponse contrainte à un format JSON : l'IA recopie des morceaux de phrase, rien de plus.
+    pub async fn extract(&self, model: &Model, system: &str, text: &str, format: &Value) -> AppResult<Value> {
+        let mut body = json!({
+            "model": model.name, "stream": false, "keep_alive": KEEP_ALIVE, "format": format,
+            "messages": [{ "role": "system", "content": system }, { "role": "user", "content": text }],
+            "options": { "temperature": 0, "num_ctx": CONTEXT, "num_predict": 250 }
+        });
+        if model.thinking {
+            body["think"] = json!(false);
+        }
+        let v = self.post("/api/chat", &body, 60).await?;
+        serde_json::from_str(v["message"]["content"].as_str().unwrap_or("")).map_err(|_| AppError::msg("Réponse illisible"))
+    }
+
     /// Charge le modèle à l'avance, pour une première réponse plus rapide.
     pub async fn warm(&self, model: &str) -> AppResult<()> {
         self.post("/api/generate", &json!({ "model": model, "keep_alive": KEEP_ALIVE, "options": { "num_ctx": CONTEXT } }), 120).await.map(|_| ())

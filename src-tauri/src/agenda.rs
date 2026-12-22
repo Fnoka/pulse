@@ -26,7 +26,7 @@ pub struct Event {
     pub source: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EventInput {
     pub title: String,
@@ -104,7 +104,11 @@ pub fn agenda_upcoming(db: State<'_, Db>, limit: Option<i64>) -> AppResult<Vec<E
 
 #[tauri::command]
 pub fn agenda_create(db: State<'_, Db>, input: EventInput) -> AppResult<String> {
-    validate(&input)?;
+    create(&db, &input)
+}
+
+pub fn create(db: &Db, input: &EventInput) -> AppResult<String> {
+    validate(input)?;
     let id = uuid::Uuid::new_v4().to_string();
     db.0.lock().execute(
         "INSERT INTO events(id, title, description, category, start, end, all_day, reminder_minutes, created_at)
@@ -126,7 +130,11 @@ pub fn agenda_create(db: State<'_, Db>, input: EventInput) -> AppResult<String> 
 
 #[tauri::command]
 pub fn agenda_update(db: State<'_, Db>, id: String, input: EventInput) -> AppResult<()> {
-    validate(&input)?;
+    update(&db, &id, &input)
+}
+
+pub fn update(db: &Db, id: &str, input: &EventInput) -> AppResult<()> {
+    validate(input)?;
     let n = db.0.lock().execute(
         "UPDATE events SET title=?2, description=?3, category=?4, start=?5, end=?6, all_day=?7,
          reminder_minutes=?8, notified_for=NULL WHERE id=?1 AND source = 'local'",
@@ -149,6 +157,10 @@ pub fn agenda_update(db: State<'_, Db>, id: String, input: EventInput) -> AppRes
 
 #[tauri::command]
 pub fn agenda_delete(db: State<'_, Db>, id: String) -> AppResult<()> {
+    delete(&db, &id)
+}
+
+pub fn delete(db: &Db, id: &str) -> AppResult<()> {
     let n = db.0.lock().execute("DELETE FROM events WHERE id = ?1 AND source = 'local'", params![id])?;
     if n == 0 {
         return Err(AppError::msg("Cet événement vient de Google Agenda : supprimez-le dans Google Agenda."));

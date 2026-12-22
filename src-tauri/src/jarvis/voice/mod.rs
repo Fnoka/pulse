@@ -619,6 +619,19 @@ pub fn voice_configure(app: AppHandle, value: Config) -> AppResult<()> {
     Ok(())
 }
 
+/// Change un seul réglage de la voix et renvoie l'ancienne valeur.
+pub fn set_option(app: &AppHandle, key: &str, value: Value) -> AppResult<Value> {
+    let mut c = serde_json::to_value(config(app))?;
+    let old = c.get(key).cloned().ok_or_else(|| AppError::msg("Réglage inconnu"))?;
+    if key == "wake" && value == true && !installed(app) {
+        return Err(AppError::msg("La voix n'est pas encore installée : ouvrez Paramètres, Voix."));
+    }
+    c[key] = value;
+    voice_configure(app.clone(), serde_json::from_value(c)?)?;
+    let _ = app.emit("jarvis://changed", "voice");
+    Ok(old)
+}
+
 #[tauri::command]
 pub async fn voice_install(app: AppHandle) -> AppResult<()> {
     let st = app.state::<VoiceState>();

@@ -94,6 +94,15 @@ export interface JarvisBlock {
   excerpt: string | null;
   link: string | null;
 }
+/** Action proposée par Jarvis, à valider. */
+export interface JarvisCard {
+  id: string;
+  title: string;
+  lines: { label: string; value: string }[];
+  /** suppression : un clic est exigé */
+  danger: boolean;
+  button: string;
+}
 export interface JarvisAnswer {
   text: string;
   /** ai : rédigé par l'IA locale et vérifié ; pulse : écrit par Pulse ; claude : renfort */
@@ -105,6 +114,11 @@ export interface JarvisAnswer {
   sources: { title: string; url: string }[];
   /** dollars */
   cost: number | null;
+  actions: JarvisCard[];
+  /** une seule fiche est à choisir */
+  exclusive: boolean;
+  /** action déjà faite, annulable */
+  undo: string | null;
 }
 /** Ce qui partirait chez Claude, montré avant chaque envoi. */
 export interface ClaudeDraft {

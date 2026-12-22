@@ -35,7 +35,7 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
 type Topic = "finance" | "agenda" | "shopify";
 const subs: Record<Topic, Set<() => void>> = { finance: new Set(), agenda: new Set(), shopify: new Set() };
 export const notify = (t: Topic) => subs[t].forEach((f) => f());
-function useTopic(t: Topic, f: () => void) {
+export function useTopic(t: Topic, f: () => void) {
   useEffect(() => {
     subs[t].add(f);
     return () => {

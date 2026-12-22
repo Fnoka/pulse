@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { errorMessage, invoke, listen, openExternal } from "../lib/ipc";
 import { useApp } from "../lib/store";
 import type { ClaudeDraft, JarvisAnswer, JarvisBlock } from "../lib/types";
+import { ActionCards, UndoButton } from "./Actions";
 import { Consent, type Choice } from "./Consent";
 
 interface Exchange {
@@ -48,7 +49,7 @@ function Data({ block }: { block: JarvisBlock }) {
   );
 }
 
-function Reply({ x, last, onClaude }: { x: Exchange; last: boolean; onClaude?: () => void }) {
+function Reply({ x, last, onClaude, onConfirm, onDrop, onUndo }: { x: Exchange; last: boolean; onClaude?: () => void; onConfirm: (id?: string) => void; onDrop: () => void; onUndo: () => void }) {
   const a = x.answer;
   // Les notes d'un jeu et les réponses sans IA montrent leurs données d'emblée.
   const [open, setOpen] = useState(() => !!a && last && a.blocks.some((b) => b.excerpt));
@@ -73,6 +74,12 @@ function Reply({ x, last, onClaude }: { x: Exchange; last: boolean; onClaude?: (
         </div>
       )}
       {x.error && <div className="jv-error">{x.error}</div>}
+      {a.actions.length > 0 && <ActionCards answer={a} onConfirm={onConfirm} onDrop={onDrop} />}
+      {a.undo && last && (
+        <div style={{ marginTop: 6 }}>
+          <UndoButton onUndo={onUndo} />
+        </div>
+      )}
       {(useful.length > 0 || onClaude) && (
         <div className="jv-actions">
           {useful.length > 0 && (
@@ -93,6 +100,9 @@ function Reply({ x, last, onClaude }: { x: Exchange; last: boolean; onClaude?: (
   );
 }
 
+/** Réponse à un ordre, et non à une question : Claude n'a rien à y ajouter. */
+const isAction = (a?: JarvisAnswer) => !!a && a.by === "pulse" && !a.suggest && a.blocks.length === 0;
+
 /** Barres qui suivent le niveau du micro. */
 function Meter({ level }: { level: number }) {
   return (
@@ -106,6 +116,11 @@ function Meter({ level }: { level: number }) {
 
 /** Ce que Jarvis dit : sa réponse, et ce qu'il attend. Claude ne part jamais sans un clic. */
 function aloud(a: JarvisAnswer, claude: boolean) {
+  if (a.actions.length) {
+    // La fiche est lue, pour pouvoir répondre « oui » sans regarder l'écran.
+    const read = a.exclusive ? "" : a.actions.map((c) => `${c.title} : ${c.lines.map((l) => (l.label === "Attention" ? `attention, ${l.value}` : l.value)).join(", ")}.`).join(" ");
+    return `${a.text} ${read} ${a.exclusive || a.actions.some((c) => c.danger) ? "Cliquez pour confirmer." : "Je le fais ?"}`;
+  }
   return a.suggest && claude && !a.text.includes("Claude") ? `${a.text} Je peux demander à Claude : il me faut alors votre clic.` : a.text;
 }
 
@@ -162,10 +177,11 @@ export function Bar() {
         if (!voice) setVoice((v) => (v.state === "error" ? { state: "idle", level: 0 } : v));
         refresh();
       }),
+      listen<string>("jarvis://changed", (t) => t === "ui" && load()),
       listen<string>("jarvis://step", (s) => setStep((cur) => (cur == null ? cur : s))),
     ];
     return () => offs.forEach((o) => o.then((off) => off()));
-  }, [refresh, take]);
+  }, [refresh, take, load]);
 
   // La fenêtre suit la hauteur du contenu.
   useLayoutEffect(() => {
@@ -186,6 +202,39 @@ export function Bar() {
 
   const patch = (id: number, p: Partial<Exchange>) => setTalk((t) => t.map((x) => (x.id === id ? { ...x, ...p } : x)));
   const pending = talk.find((x) => x.draft);
+  const cards = talk.find((x) => x.answer?.actions.length);
+
+  /** Remplace la réponse affichée ; seule la dernière action reste annulable. */
+  const settle = (id: number, text: string, undo: string | null) =>
+    setTalk((t) => t.map((x) => (x.answer ? { ...x, error: x.id === id ? undefined : x.error, answer: { ...x.answer, ...(x.id === id ? { text, actions: [], note: null } : {}), undo: x.id === id ? undo : null } } : x)));
+
+  const dropCards = () => {
+    if (!cards) return;
+    settle(cards.id, "Très bien, je ne touche à rien.", null);
+    invoke("jarvis_action_drop").catch(() => {});
+    input.current?.focus();
+  };
+  const confirm = async (x: Exchange, id?: string) => {
+    if (busy) return;
+    hush();
+    try {
+      const r = await invoke<{ text: string; undo: string | null }>("jarvis_action_confirm", { id: id ?? null });
+      settle(x.id, r.text, r.undo);
+      if (x.voice) say(r.text);
+    } catch (e) {
+      settle(x.id, "Rien n'a été modifié.", null);
+      patch(x.id, { error: errorMessage(e) });
+    }
+    input.current?.focus();
+  };
+  const undo = async (x: Exchange) => {
+    try {
+      settle(x.id, await invoke<string>("jarvis_action_undo", { id: x.answer?.undo }), null);
+    } catch (e) {
+      patch(x.id, { error: errorMessage(e) });
+    }
+    input.current?.focus();
+  };
 
   /** Renonce à l'envoi affiché. */
   const dropDraft = () => {
@@ -242,7 +291,8 @@ export function Bar() {
     dropDraft();
     if (!spoken) hush();
     setVoice((v) => (v.state === "speaking" ? v : { state: "idle", level: 0 }));
-    setTalk((t) => [...t.slice(-5), { id, question, voice: spoken }]);
+    // Les fiches encore affichées ne valent plus que pour cette réponse.
+    setTalk((t) => [...t.slice(-5).map((x) => (x.answer?.actions.length ? { ...x, answer: { ...x.answer, actions: [] } } : x)), { id, question, voice: spoken }]);
     setStep("Un instant…");
     const finish = (p: Partial<Exchange> | null) => (p ? patch(id, p) : setTalk((t) => t.filter((x) => x.id !== id)));
     try {
@@ -273,12 +323,12 @@ export function Bar() {
 
   // Affichée pour la voix, donc sans la main : la barre se retire seule une fois l'échange fini.
   useEffect(() => {
-    if (busy || pending || hovered || (voice.state !== "idle" && voice.state !== "error")) return;
+    if (busy || pending || cards || hovered || (voice.state !== "idle" && voice.state !== "error")) return;
     const id = window.setTimeout(() => {
       if (!document.hasFocus()) invoke("jarvis_hide").catch(() => {});
     }, 12_000);
     return () => window.clearTimeout(id);
-  }, [busy, pending, hovered, voice.state, talk]);
+  }, [busy, pending, cards, hovered, voice.state, talk]);
 
   const reset = () => {
     hush();
@@ -293,12 +343,13 @@ export function Bar() {
       e.preventDefault();
       if (voice.state === "speaking") invoke("voice_stop").catch(() => {});
       else if (!busy && pending) dropDraft();
+      else if (!busy && cards) dropCards();
       else invoke(busy ? "jarvis_cancel" : "jarvis_hide").catch(() => {});
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busy, pending, voice.state]);
+  }, [busy, pending, cards, voice.state]);
 
   const listening = voice.state === "listening" || voice.state === "understanding";
 
@@ -368,7 +419,10 @@ export function Bar() {
                     key={x.answer?.by}
                     x={x}
                     last={i === talk.length - 1}
-                    onClaude={claude && !busy && !x.draft && i === talk.length - 1 && x.answer?.by !== "claude" ? () => prepare(x) : undefined}
+                    onConfirm={(id) => confirm(x, id)}
+                    onDrop={dropCards}
+                    onUndo={() => undo(x)}
+                    onClaude={claude && !busy && !x.draft && i === talk.length - 1 && x.answer?.by !== "claude" && !isAction(x.answer) ? () => prepare(x) : undefined}
                   />
                 )}
                 {x.draft && <Consent key={x.draft.id} draft={x.draft} onSend={(c, web) => send(x, c, web)} onDrop={dropDraft} />}

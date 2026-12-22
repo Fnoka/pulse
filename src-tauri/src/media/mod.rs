@@ -108,6 +108,16 @@ pub fn duck(app: &AppHandle, on: bool) {
     }
 }
 
+pub fn current(app: &AppHandle) -> MediaState {
+    use tauri::Manager;
+    app.state::<MediaHandle>().state.lock().clone()
+}
+
+pub fn send(app: &AppHandle, command: MediaCommand) -> crate::error::AppResult<()> {
+    use tauri::Manager;
+    media_command(app.state(), command).map_err(crate::error::AppError::msg)
+}
+
 #[tauri::command]
 pub fn media_state(h: State<'_, MediaHandle>) -> MediaState {
     h.state.lock().clone()

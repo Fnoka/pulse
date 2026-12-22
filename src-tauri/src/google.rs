@@ -39,6 +39,10 @@ fn config(db: &Db) -> GoogleConfig {
         .unwrap_or_default()
 }
 
+pub fn connected(db: &Db) -> bool {
+    config(db).connected
+}
+
 /// Dernière erreur de synchronisation, si l'agenda est connecté.
 pub fn last_error(db: &Db) -> Option<String> {
     let c = config(db);
