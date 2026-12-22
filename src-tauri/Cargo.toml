@@ -38,6 +38,12 @@ rrule = "0.14"
 chrono-tz = "0.10"
 tauri-plugin-global-shortcut = "2"
 anthropic = { version = "0.4", default-features = false, features = ["native-tls"] }
+sherpa-onnx = "2"
+cpal = "0.18"
+regex = "1"
+sha2 = "0.10"
+tar = "0.4"
+bzip2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }

@@ -1,0 +1,123 @@
+//! Moteurs de reconnaissance et de synthèse, sur le processeur uniquement.
+use super::audio::Sound;
+use super::models::{EARS, MOUTH};
+use crate::error::{AppError, AppResult};
+use sherpa_onnx::{GenerationConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineTts, OfflineTtsConfig};
+use std::path::Path;
+
+pub struct Ears(OfflineRecognizer);
+pub struct Mouth(OfflineTts);
+
+/// La moitié des cœurs au plus : le jeu ou l'application en cours garde l'autre.
+fn threads() -> i32 {
+    std::thread::available_parallelism().map(|n| (n.get() / 2).clamp(1, 4)).unwrap_or(2) as i32
+}
+
+impl Ears {
+    pub fn load(root: &Path) -> AppResult<Self> {
+        if !EARS.installed(root) {
+            return Err(AppError::msg("La reconnaissance vocale n'est pas installée."));
+        }
+        let mut c = OfflineRecognizerConfig::default();
+        c.model_config.transducer.encoder = EARS.file(root, "encoder.int8.onnx");
+        c.model_config.transducer.decoder = EARS.file(root, "decoder.int8.onnx");
+        c.model_config.transducer.joiner = EARS.file(root, "joiner.int8.onnx");
+        c.model_config.tokens = EARS.file(root, "tokens.txt");
+        c.model_config.model_type = Some("nemo_transducer".into());
+        c.model_config.provider = Some("cpu".into());
+        c.model_config.num_threads = threads();
+        OfflineRecognizer::create(&c).map(Ears).ok_or_else(|| AppError::msg("La reconnaissance vocale n'a pas pu démarrer."))
+    }
+
+    pub fn hear(&self, s: &Sound) -> String {
+        let stream = self.0.create_stream();
+        stream.accept_waveform(s.rate as i32, &s.samples);
+        self.0.decode(&stream);
+        stream.get_result().map(|r| r.text.trim().to_string()).unwrap_or_default()
+    }
+}
+
+impl Mouth {
+    pub fn load(root: &Path) -> AppResult<Self> {
+        if !MOUTH.installed(root) {
+            return Err(AppError::msg("La voix de Jarvis n'est pas installée."));
+        }
+        let mut c = OfflineTtsConfig::default();
+        let s = &mut c.model.supertonic;
+        s.duration_predictor = MOUTH.file(root, "duration_predictor.int8.onnx");
+        s.text_encoder = MOUTH.file(root, "text_encoder.int8.onnx");
+        s.vector_estimator = MOUTH.file(root, "vector_estimator.int8.onnx");
+        s.vocoder = MOUTH.file(root, "vocoder.int8.onnx");
+        s.tts_json = MOUTH.file(root, "tts.json");
+        s.unicode_indexer = MOUTH.file(root, "unicode_indexer.bin");
+        s.voice_style = MOUTH.file(root, "voice.bin");
+        c.model.provider = Some("cpu".into());
+        c.model.num_threads = threads();
+        OfflineTts::create(&c).map(Mouth).ok_or_else(|| AppError::msg("La voix de Jarvis n'a pas pu démarrer."))
+    }
+
+    /// `text` : déjà écrit en toutes lettres (voir `spoken`).
+    pub fn say(&self, text: &str, voice: u8, speed: f32) -> AppResult<Sound> {
+        let config = GenerationConfig {
+            sid: voice as i32,
+            speed,
+            num_steps: 8,
+            extra: Some([("lang".to_string(), serde_json::json!("fr"))].into()),
+            ..Default::default()
+        };
+        let audio = self.0.generate_with_config(text, &config, None::<fn(&[f32], f32) -> bool>).ok_or_else(|| AppError::msg("La voix n'a pas pu lire ce texte."))?;
+        let mut samples = audio.samples().to_vec();
+        level(&mut samples);
+        Ok(Sound { samples, rate: audio.sample_rate() as u32 })
+    }
+}
+
+/// Même volume perçu d'une phrase à l'autre.
+fn level(s: &mut [f32]) {
+    let rms = (s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32).sqrt();
+    if rms > 1e-4 {
+        let gain = (0.09 / rms).min(6.0);
+        s.iter_mut().for_each(|x| *x = (*x * gain).clamp(-0.98, 0.98));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::finance::norm;
+    use crate::jarvis::voice::{heard, spoken};
+
+    /// Aller-retour réel, si les modèles sont là : PULSE_TEST_VOICE=<dossier des modèles>.
+    /// La voix lit, la reconnaissance réécoute : les chiffres doivent ressortir intacts.
+    #[test]
+    fn round_trip() {
+        let Ok(root) = std::env::var("PULSE_TEST_VOICE") else { return };
+        let root = std::path::PathBuf::from(root);
+        let (ears, mouth) = (Ears::load(&root).unwrap(), Mouth::load(&root).unwrap());
+        for (text, want) in [
+            ("Votre boutique a réalisé 1 240,50 € ce mois-ci, en 18 commandes.", &["1240,50", "18 commande"][..]),
+            ("Le budget « Restaurants » est dépassé de 14,50 €.", &["14,50"]),
+            ("Processeur à 12 %, carte graphique à 48 °C.", &["12", "48"]),
+            ("Un point fournisseur vous attend à 14:05.", &["14h05"]),
+            ("Vous avez joué 3 h 45 en tout, sur 14 parties.", &["3h45", "14 partie"]),
+            ("La dernière opération date du 21 décembre.", &["21 decembre"]),
+            ("Soit +24,50 € (+49,0 %) par rapport au mois dernier.", &["24,50", "49"]),
+        ] {
+            let mut back = String::new();
+            for s in spoken::sentences(text) {
+                back += &ears.hear(&mouth.say(&spoken::spoken(&s), 6, 1.0).unwrap());
+            }
+            let got = norm(&back).replace(['\u{a0}', '\u{202f}'], " ").replace(" h ", "h").replace("€", "").replace(':', "h");
+            println!("{text}\n   -> {back}");
+            for w in want {
+                assert!(got.contains(w), "« {w} » absent de : {got}");
+            }
+        }
+        for q in ["Jarvis, donne-moi l'actu de mes stats.", "Combien j'ai dépensé en restaurants ce mois-ci ?", "Combien de commandes Shopify aujourd'hui ?"] {
+            let t = std::time::Instant::now();
+            let back = heard::correct(&ears.hear(&mouth.say(&spoken::spoken(q), 7, 1.0).unwrap()), &[]);
+            println!("{q} -> {back} ({:?})", t.elapsed());
+            assert_eq!(norm(&back).replace(" ?", "?").replace("restaurants", "restaurant"), norm(q).replace(" ?", "?").replace("restaurants", "restaurant"));
+        }
+    }
+}

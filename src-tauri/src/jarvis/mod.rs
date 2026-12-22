@@ -17,6 +17,7 @@ mod intent;
 mod ollama;
 mod steam;
 mod tools;
+pub mod voice;
 pub mod window;
 
 use crate::{
@@ -114,6 +115,7 @@ fn config(db: &Db) -> Config {
 // ---------------- Cycle de vie ----------------
 
 pub fn start(app: &AppHandle) {
+    voice::start(app);
     let c = config(&app.state::<Db>());
     if c.enabled {
         let _ = apply_shortcut(app, Some(&c.shortcut));

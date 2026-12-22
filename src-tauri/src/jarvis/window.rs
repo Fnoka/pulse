@@ -3,7 +3,7 @@
 use crate::error::{AppError, AppResult};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use tauri_plugin_global_shortcut::GlobalShortcutExt;
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub const LABEL: &str = "jarvis";
 const WIDTH: f64 = 720.0;
@@ -49,6 +49,15 @@ fn place(app: &AppHandle, w: &WebviewWindow) {
 }
 
 pub fn open(app: &AppHandle) {
+    show(app, true);
+}
+
+/// Pour une question à la voix : la barre s'affiche sans prendre la main.
+pub fn open_quiet(app: &AppHandle) {
+    show(app, false);
+}
+
+fn show(app: &AppHandle, focus: bool) {
     let app = app.clone();
     // Hors du fil principal : Windows bloque la création d'une fenêtre depuis un raccourci.
     tauri::async_runtime::spawn(async move {
@@ -59,17 +68,36 @@ pub fn open(app: &AppHandle) {
                 Err(e) => return log::warn!("barre Jarvis : {e}"),
             },
         };
-        place(&app, &w);
-        let _ = w.show();
-        let _ = w.set_focus();
+        if !w.is_visible().unwrap_or(false) {
+            place(&app, &w);
+        }
+        #[cfg(windows)]
+        if focus {
+            let _ = w.show();
+            let _ = w.set_focus();
+        } else if let Ok(h) = w.hwnd() {
+            crate::desktop::show_inactive(h.0 as isize);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = w.show();
+            if focus {
+                let _ = w.set_focus();
+            }
+        }
         let fresh = super::on_open(&app);
-        let _ = app.emit_to(LABEL, "jarvis://opened", json!({ "fresh": fresh }));
+        let _ = app.emit_to(LABEL, "jarvis://opened", json!({ "fresh": fresh, "voice": !focus }));
     });
 }
 
 pub fn hide(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.hide();
+        // Affichée sans la main, la fenêtre échappe au suivi de Tauri : on la cache aussi directement.
+        #[cfg(windows)]
+        if let Ok(h) = w.hwnd() {
+            crate::desktop::hide_window(h.0 as isize);
+        }
     }
     super::on_hide(app);
 }
@@ -93,6 +121,38 @@ pub fn on_blur(app: &AppHandle) {
 pub fn resize(app: &AppHandle, height: f64) {
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.set_size(LogicalSize::new(WIDTH, height.clamp(MIN_HEIGHT, MAX_HEIGHT)));
+    }
+}
+
+const ESCAPE: &str = "Escape";
+
+/// Pendant que Jarvis parle, Échap le fait taire partout ; sauf en partie, où il sert au jeu.
+pub fn grab_escape(app: &AppHandle) {
+    if !crate::games::is_playing(app) {
+        let _ = app.global_shortcut().register(ESCAPE);
+    }
+}
+
+pub fn release_escape(app: &AppHandle) {
+    let keys = app.global_shortcut();
+    if keys.is_registered(ESCAPE) {
+        let _ = keys.unregister(ESCAPE);
+    }
+}
+
+/// Raccourcis globaux : celui de Jarvis (appui court ou maintenu), et Échap quand il parle.
+pub fn on_shortcut(app: &AppHandle, s: &Shortcut, state: ShortcutState) {
+    let pressed = state == ShortcutState::Pressed;
+    if s.key == Code::Escape && s.mods.is_empty() {
+        if pressed {
+            // Hors du gestionnaire : il ne peut pas retirer un raccourci pendant qu'il en traite un.
+            let app = app.clone();
+            std::thread::spawn(move || super::voice::hush(&app));
+        }
+    } else if pressed {
+        super::voice::key_down(app);
+    } else {
+        super::voice::key_up(app);
     }
 }
 

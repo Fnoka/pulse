@@ -138,12 +138,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _, event| {
-                    // Un seul raccourci global : la barre de Jarvis.
-                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        jarvis::window::toggle(app);
-                    }
-                })
+                .with_handler(|app, shortcut, event| jarvis::window::on_shortcut(app, shortcut, event.state()))
                 .build(),
         )
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -156,6 +151,7 @@ pub fn run() {
             app.manage(games::GamesState::default());
             app.manage(media::MediaHandle::new());
             app.manage(jarvis::JarvisState::new());
+            app.manage(jarvis::voice::VoiceState::new());
             app.manage(shopify::ShopifyState::new());
             app.manage(updater::UpdaterState::new(app.package_info().version.to_string()));
 
@@ -242,6 +238,17 @@ pub fn run() {
             apps::app_close,
             jarvis::jarvis_ask,
             jarvis::jarvis_cancel,
+            jarvis::voice::voice_take,
+            jarvis::voice::voice_speak,
+            jarvis::voice::voice_stop,
+            jarvis::voice::voice_status,
+            jarvis::voice::voice_configure,
+            jarvis::voice::voice_install,
+            jarvis::voice::voice_uninstall,
+            jarvis::voice::voice_test_speak,
+            jarvis::voice::voice_test_mic,
+            jarvis::voice::voice_online_key,
+            jarvis::voice::voice_online_voices,
             jarvis::jarvis_reset,
             jarvis::jarvis_claude_draft,
             jarvis::jarvis_claude_send,

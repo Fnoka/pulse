@@ -43,6 +43,19 @@ mod imp {
         (!hwnd.is_invalid()).then(|| window_pid(hwnd)).filter(|p| *p != 0)
     }
 
+    /// Affiche une fenêtre au premier plan sans lui donner la main (le jeu garde le clavier).
+    pub fn show_inactive(hwnd: isize) {
+        unsafe {
+            let _ = SetWindowPos(HWND(hwnd as *mut _), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+    }
+
+    pub fn hide_window(hwnd: isize) {
+        unsafe {
+            let _ = ShowWindow(HWND(hwnd as *mut _), SW_HIDE);
+        }
+    }
+
     pub fn is_foreground(hwnd: isize) -> bool {
         unsafe { GetForegroundWindow() }.0 as isize == hwnd
     }

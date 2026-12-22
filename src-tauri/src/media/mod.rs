@@ -66,6 +66,10 @@ pub enum MediaCommand {
     ToggleMute,
     SelectSession { id: Option<String> },
     Refresh,
+    /// Baisse la musique et les vidéos pendant que Jarvis écoute ou parle, puis les rétablit.
+    /// Interne à Pulse : l'interface ne peut pas l'envoyer.
+    #[serde(skip)]
+    Duck { on: bool },
 }
 
 pub struct MediaHandle {
@@ -94,6 +98,13 @@ pub fn start(app: AppHandle) {
             error: Some("Le contrôle multimédia nécessite Windows 10/11.".into()),
             ..Default::default()
         };
+    }
+}
+
+pub fn duck(app: &AppHandle, on: bool) {
+    use tauri::Manager;
+    if let Some(tx) = app.state::<MediaHandle>().tx.lock().as_ref() {
+        let _ = tx.send(MediaCommand::Duck { on });
     }
 }
 

@@ -17,7 +17,7 @@ use windows::Win32::Media::Audio::{
     eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
     ISimpleAudioVolume, MMDeviceEnumerator,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -101,7 +101,14 @@ struct Worker {
     last_track_key: String,
     last_thumb: Option<String>,
     last_emitted: MediaState,
+    /// Sessions baissées par Jarvis : (identifiant, volume d'origine). Aussi enregistrées, car
+    /// Windows retient le volume d'une application : si Pulse s'arrête, il faut le rétablir.
+    ducked: Vec<(String, f32)>,
+    leftover: Vec<(String, f32)>,
 }
+
+const DUCK_KEY: &str = "app.ducked";
+const DUCK_TO: f32 = 0.25;
 
 impl Worker {
     fn new(app: AppHandle) -> Self {
@@ -112,6 +119,8 @@ impl Worker {
             last_track_key: String::new(),
             last_thumb: None,
             last_emitted: MediaState::default(),
+            ducked: vec![],
+            leftover: vec![],
         }
     }
 
@@ -144,7 +153,69 @@ impl Worker {
         sessions.into_iter().next()
     }
 
+    fn remember_ducked(&self) {
+        let _ = settings::set_raw(&self.app.state::<Db>(), DUCK_KEY, &serde_json::json!(self.ducked));
+    }
+
+    fn duck(&mut self, on: bool) {
+        if !on {
+            return self.unduck();
+        }
+        if !self.ducked.is_empty() {
+            return;
+        }
+        // Seulement ce qui joue vraiment et se déclare comme média : musique, vidéos, navigateurs.
+        // Un jeu ne se déclare pas : son volume ne bouge pas.
+        let playing: Vec<String> = self
+            .sessions()
+            .iter()
+            .filter(|s| s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).map(|p| p == Status::Playing).unwrap_or(false))
+            .filter_map(|s| s.SourceAppUserModelId().ok().map(|h| h.to_string_lossy()))
+            .collect();
+        let keys: Vec<&str> = playing.iter().flat_map(|a| process_keys(a)).collect();
+        if keys.is_empty() {
+            return;
+        }
+        let mut list = vec![];
+        for (id, v) in audio_sessions(|name| keys.iter().any(|k| name.contains(k))) {
+            let vol = unsafe { v.GetMasterVolume() }.unwrap_or(0.0);
+            if vol > 0.05 && !self.ducked.iter().any(|(i, _)| *i == id) {
+                self.ducked.push((id, vol));
+            }
+            if vol > 0.05 {
+                list.push((v, vol, vol * DUCK_TO));
+            }
+        }
+        self.remember_ducked();
+        fade(&list);
+    }
+
+    fn unduck(&mut self) {
+        if self.ducked.is_empty() {
+            return;
+        }
+        let saved = std::mem::take(&mut self.ducked);
+        let mut list = vec![];
+        let mut left = saved.clone();
+        for (id, v) in audio_sessions(|_| true) {
+            let Some((_, vol)) = saved.iter().find(|(i, _)| *i == id) else { continue };
+            left.retain(|(i, _)| *i != id);
+            let now = unsafe { v.GetMasterVolume() }.unwrap_or(*vol);
+            // Volume changé à la main entre-temps : on le respecte.
+            if (now - vol * DUCK_TO).abs() < 0.03 {
+                list.push((v, now, *vol));
+            }
+        }
+        fade(&list);
+        // Application fermée pendant la baisse : à rétablir à sa prochaine ouverture.
+        let _ = settings::set_raw(&self.app.state::<Db>(), DUCK_KEY, &serde_json::json!(left));
+        self.leftover = left;
+    }
+
     fn run(mut self, rx: Receiver<MediaCommand>) {
+        // Pulse s'est arrêté pendant une baisse : on rétablit les volumes.
+        self.ducked = settings::get_raw(&self.app.state::<Db>(), DUCK_KEY).ok().flatten().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        self.unduck();
         let mut last_poll = Instant::now() - Duration::from_secs(10);
         loop {
             match rx.recv_timeout(Duration::from_millis(250)) {
@@ -171,6 +242,10 @@ impl Worker {
         if let MediaCommand::SelectSession { id } = &cmd {
             self.selected = id.clone();
             self.last_track_key.clear();
+            return Ok(());
+        }
+        if let MediaCommand::Duck { on } = cmd {
+            self.duck(on);
             return Ok(());
         }
         if matches!(cmd, MediaCommand::Refresh) {
@@ -227,6 +302,10 @@ impl Worker {
     }
 
     fn poll(&mut self) {
+        if !self.leftover.is_empty() && self.ducked.is_empty() {
+            self.ducked = std::mem::take(&mut self.leftover);
+            self.unduck();
+        }
         let state = self.read_state().unwrap_or_else(|e| MediaState {
             supported: true,
             error: Some(format!("Lecture de la session impossible : {e}")),
@@ -383,6 +462,11 @@ fn app_volumes(aumid: &str) -> Vec<ISimpleAudioVolume> {
     if keys.is_empty() {
         return vec![];
     }
+    audio_sessions(|name| keys.iter().any(|k| name.contains(k))).into_iter().map(|(_, v)| v).collect()
+}
+
+/// Sessions du mélangeur dont le programme convient : (identifiant stable, volume).
+fn audio_sessions(wanted: impl Fn(&str) -> bool) -> Vec<(String, ISimpleAudioVolume)> {
     let mut out = vec![];
     unsafe {
         let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return out };
@@ -398,14 +482,36 @@ fn app_volumes(aumid: &str) -> Vec<ISimpleAudioVolume> {
                 continue;
             }
             let Some(name) = process_name(pid) else { continue };
-            if keys.iter().any(|k| name.contains(k)) {
-                if let Ok(v) = ctl.cast::<ISimpleAudioVolume>() {
-                    out.push(v);
-                }
+            if !wanted(&name) {
+                continue;
+            }
+            let id = ctl2
+                .GetSessionIdentifier()
+                .map(|p| {
+                    let id = p.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(p.0 as *const _));
+                    id
+                })
+                .unwrap_or_default();
+            if let Ok(v) = ctl.cast::<ISimpleAudioVolume>() {
+                out.push((id, v));
             }
         }
     }
     out
+}
+
+/// Changement de volume en douceur (environ 150 ms).
+fn fade(list: &[(ISimpleAudioVolume, f32, f32)]) {
+    for step in 1..=6 {
+        let k = step as f32 / 6.0;
+        for (v, from, to) in list {
+            unsafe {
+                let _ = v.SetMasterVolume((from + (to - from) * k).clamp(0.0, 1.0), std::ptr::null());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
 }
 
 fn endpoint_volume() -> Option<IAudioEndpointVolume> {
