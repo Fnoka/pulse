@@ -1,0 +1,42 @@
+name: Coût pendant un jeu
+
+# Mesure la version publiée sur un vrai Windows, avec un faux jeu en plein écran.
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/essai/mesure.mjs", ".github/essai/jeu.ps1", ".github/workflows/mesure.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: mesure-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  publiee:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: voix
+          key: voix-parakeet-v3-supertonic-3
+      - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a
+      - name: Mesurer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $voix = "$env:LOCALAPPDATA\app.pulse.dashboard\voix"
+          New-Item -ItemType Directory -Force $voix | Out-Null
+          if (Test-Path voix) { Copy-Item voix\* $voix -Recurse }
+          $reg = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+          New-Item $reg -Force | Out-Null
+          Set-ItemProperty $reg "pulse.exe" "--remote-debugging-port=9222 --remote-allow-origins=*"
+          powershell -NoProfile -File .github\essai\jeu.ps1
+          npm install --no-save --no-package-lock --prefix .github/essai playwright-core 2>&1 | Select-Object -Last 1
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern "*setup.exe" --dir publiee
+          $setup = (Get-ChildItem publiee\*.exe)[0]
+          Start-Process $setup.FullName "/S" -Wait
+          $exe = (Get-ChildItem "$env:LOCALAPPDATA\Pulse\pulse.exe", "$env:LOCALAPPDATA\Programs\Pulse\pulse.exe" -ErrorAction SilentlyContinue)[0].FullName
+          "$exe"
+          node .github/essai/mesure.mjs "$exe" $setup.BaseName
