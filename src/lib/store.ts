@@ -173,8 +173,27 @@ interface LiveStore {
   history: HistoryPoint[];
   media: MediaState | null;
   update: UpdateStatus | null;
+  /** Personne ne voit Pulse (réduit, rangé, ou recouvert par un jeu) : rien n'est redessiné. */
+  asleep: boolean;
   started: boolean;
   start: () => void;
+}
+
+/** Comble les mesures espacées prises sans être vu, pour que la courbe garde son rythme. */
+function fill(points: HistoryPoint[], step: number): HistoryPoint[] {
+  const out: HistoryPoint[] = [];
+  for (const b of points) {
+    const a = out[out.length - 1];
+    const n = a ? Math.round((b.ts - a.ts) / step) : 0;
+    if (a && n > 1 && b.ts - a.ts <= 5000) {
+      for (let i = 1; i < n; i++) {
+        const mix = (x: number, y: number) => x + ((y - x) * i) / n;
+        out.push({ ts: mix(a.ts, b.ts), cpu: mix(a.cpu, b.cpu), ram: mix(a.ram, b.ram), gpu: a.gpu == null || b.gpu == null ? null : mix(a.gpu, b.gpu), rx: mix(a.rx, b.rx), tx: mix(a.tx, b.tx) });
+      }
+    }
+    out.push(b);
+  }
+  return out;
 }
 
 export const useLive = create<LiveStore>((set, get) => ({
@@ -182,10 +201,21 @@ export const useLive = create<LiveStore>((set, get) => ({
   history: [],
   media: null,
   update: null,
+  asleep: false,
   started: false,
   start: () => {
     if (get().started) return;
     set({ started: true });
+    // Reçu pendant le sommeil, montré d'un coup au réveil.
+    let late: { points: HistoryPoint[]; snapshot?: Snapshot; media?: MediaState } = { points: [] };
+    const sleep = (asleep: boolean) => {
+      if (asleep === get().asleep) return;
+      document.documentElement.toggleAttribute("data-asleep", asleep);
+      if (asleep) return set({ asleep });
+      const all = fill([...get().history, ...late.points], useApp.getState().ui.refreshMs);
+      set({ asleep, history: all.slice(-HISTORY), snapshot: late.snapshot ?? get().snapshot, media: late.media ?? get().media });
+      late = { points: [] };
+    };
     const push = (s: Snapshot) => {
       const g = s.gpus[0];
       const point: HistoryPoint = {
@@ -196,6 +226,11 @@ export const useLive = create<LiveStore>((set, get) => ({
         rx: s.network.rxPerSec,
         tx: s.network.txPerSec,
       };
+      if (get().asleep) {
+        late.snapshot = s;
+        late.points = [...late.points.slice(1 - HISTORY), point];
+        return;
+      }
       const h = get().history;
       const next = h.length >= HISTORY ? [...h.slice(h.length - HISTORY + 1), point] : [...h, point];
       set({ snapshot: s, history: next });
@@ -203,7 +238,8 @@ export const useLive = create<LiveStore>((set, get) => ({
     invoke<Snapshot | null>("system_snapshot").then((s) => s && push(s)).catch(() => {});
     listen<Snapshot>("system://snapshot", push);
     invoke<MediaState>("media_state").then((m) => set({ media: m })).catch(() => {});
-    listen<MediaState>("media://state", (m) => set({ media: m }));
+    listen<MediaState>("media://state", (m) => (get().asleep ? void (late.media = m) : set({ media: m })));
+    listen<boolean>("window://asleep", sleep).then(() => invoke<boolean | null>("window_asleep").then((a) => sleep(!!a)).catch(() => {}));
     invoke<UpdateStatus | null>("updater_status").then((u) => set({ update: u })).catch(() => {});
     listen<UpdateStatus>("update://status", (u) => set({ update: u }));
   },

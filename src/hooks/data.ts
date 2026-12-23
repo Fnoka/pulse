@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, errorMessage } from "../lib/ipc";
 import { demoReport } from "../lib/demo";
-import { useApp } from "../lib/store";
+import { useApp, useLive } from "../lib/store";
 import type { CalEvent, FinanceSummary, ShopifyConfig, ShopifyReport } from "../lib/types";
 
 export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
@@ -85,9 +85,12 @@ export function useShopifyReport(period: string, from?: string, to?: string, ena
 /** Position de lecture extrapolée localement entre deux mises à jour du backend. */
 export function useNow(intervalMs = 1000) {
   const [now, setNow] = useState(() => new Date());
+  const asleep = useLive((s) => s.asleep);
   useEffect(() => {
+    if (asleep) return;
+    setNow(new Date());
     const id = window.setInterval(() => setNow(new Date()), intervalMs);
     return () => window.clearInterval(id);
-  }, [intervalMs]);
+  }, [intervalMs, asleep]);
   return now;
 }

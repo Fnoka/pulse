@@ -42,9 +42,12 @@ async function play(name) {
   }
   console.log(seen ? `partie reconnue : ${seen.name}` : "ÉCHEC : partie non reconnue");
   await wait(4000);
+  const asleep = () => call("window_asleep").catch(() => "sans objet");
+  const during = await asleep();
   await measure(name);
   game.kill();
   await wait(6000);
+  console.log(`endormi pendant la partie : ${during} · après : ${await asleep()}`);
 }
 
 await wait(20000);

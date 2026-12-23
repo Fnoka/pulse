@@ -112,6 +112,12 @@ Deux personnes, chacune son PC : on laisse un message, l'autre le voit en haut d
 ### Mode jeu
 Un jeu est reconnu après 10 s en plein écran s'il vient d'une bibliothèque connue (Steam, Epic, Xbox…) ou s'il utilise au moins 15 % de la carte graphique ; navigateurs et lecteurs vidéo sont exclus. Les parties de plus de 2 minutes sont enregistrées avec durée, usage moyen et température maximale de la carte graphique. Les mises à jour automatiques attendent la fin de la partie. Un jeu en mode fenêtré n'est pas détecté.
 
+### Légèreté
+- **Pas vu, pas dessiné** : recouvert en entier (jeu en plein écran, fenêtre agrandie), réduit ou rangé près de l'horloge, Pulse ne dessine plus rien et espace ses mesures. Il reprend dès qu'on le voit, sans trou dans les courbes.
+- **Mouvements lents** (fond, courbes) : avancés par petits pas invisibles à l'œil, au lieu d'une image par rafraîchissement de l'écran.
+- **Pendant une partie** : priorité réduite sur le processeur. L'IA locale rend la carte graphique, y compris pour un jeu en fenêtre venu d'une bibliothèque connue.
+- **Mesurer** : `.github/essai/mesure.mjs` compare le coût de Pulse au repos et derrière un faux jeu, sur un vrai Windows.
+
 ### Média
 API `GlobalSystemMediaTransportControlsSessionManager` (celle du panneau multimédia de Windows) : titre, artiste, pochette, progression, lecture/pause/suivant/précédent/position. Volume et sourdine par application via le mélangeur Core Audio (repli sur le volume système si l'application n'est pas trouvée).
 

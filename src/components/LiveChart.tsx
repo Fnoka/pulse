@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useApp, type HistoryPoint } from "../lib/store";
+import { useApp, useLive, type HistoryPoint } from "../lib/store";
 import { niceMax, type Series } from "./charts";
 import { useWidth } from "./ui";
 
@@ -7,7 +7,8 @@ import { useWidth } from "./ui";
    Courbe en direct, à défilement continu.
 
    La courbe est dessinée une fois dans un repère de temps fixe, puis tout le calque glisse vers
-   la gauche à vitesse constante (animation de `transform`, prise en charge par la carte graphique).
+   la gauche à vitesse constante (animation de `transform`, prise en charge par la carte graphique),
+   d'un demi-pixel à la fois : redessiner l'écran entre deux ne montrerait rien de plus.
    Une nouvelle mesure ne fait qu'ajouter un point à droite, hors du cadre : rien de ce qui est
    visible n'est redessiné autrement, donc rien ne saute.
 
@@ -152,7 +153,8 @@ export function LiveChart({
     if (!width || !moving) return;
     const wall = Date.now();
     const at = (t: number) => `translate3d(${-(t - delay - span - base) * k}px,0,0)`;
-    const anims = layers.map((l) => l.animate([{ transform: at(wall) }, { transform: at(wall + RUN_MS) }], { duration: RUN_MS, easing: "linear", fill: "both" }));
+    const steps = Math.max(1, Math.ceil(RUN_MS * k * 2 * window.devicePixelRatio));
+    const anims = layers.map((l) => l.animate([{ transform: at(wall) }, { transform: at(wall + RUN_MS) }], { duration: RUN_MS, easing: `steps(${steps})`, fill: "both" }));
     // Même départ pour la courbe et les heures.
     const start = document.timeline.currentTime;
     if (start != null) anims.forEach((a) => (a.startTime = start));
@@ -166,6 +168,14 @@ export function LiveChart({
       });
     };
   }, [width, moving, delay, span, base, k]);
+  // Personne ne regarde : la courbe s'arrête, puis se recale au réveil.
+  const asleep = useLive((s) => s.asleep);
+  const slept = useRef(false);
+  useEffect(() => {
+    if (asleep) run.current?.anims.forEach((a) => a.pause());
+    else if (slept.current) setBase(Date.now());
+    slept.current = asleep;
+  }, [asleep]);
   // Sortie de veille ou changement d'heure : on se recale sur l'horloge.
   useEffect(() => {
     const r = run.current;

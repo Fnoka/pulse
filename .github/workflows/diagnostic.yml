@@ -52,4 +52,8 @@ jobs:
           echo "--- erreurs gardées"; Get-Content "$env:APPDATA\app.pulse.dashboard\erreurs.txt" -ErrorAction SilentlyContinue
           echo "--- journal de Windows"
           Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error','Windows Error Reporting'} -MaxEvents 8 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'pulse' } | ForEach-Object { $_.Message }
-          exit $code
+          if ($code) { exit $code }
+          echo "--- coût pendant une partie"
+          powershell -NoProfile -File .github\essai\jeu.ps1
+          node .github/essai/mesure.mjs $env:EXE "cette version"
+          exit $LASTEXITCODE

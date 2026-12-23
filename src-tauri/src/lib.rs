@@ -232,6 +232,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             window_hide,
+            system::window_asleep,
             app_quit,
             settings::settings_get,
             settings::settings_set,

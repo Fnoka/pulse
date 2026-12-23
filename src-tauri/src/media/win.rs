@@ -219,6 +219,8 @@ impl Worker {
         self.unduck();
         let mut last_poll = Instant::now() - Duration::from_secs(10);
         loop {
+            // Personne ne regarde : un simple suivi. Une commande est toujours traitée tout de suite.
+            let every = Duration::from_millis(if crate::system::is_on_screen(&self.app) { 900 } else { 3000 });
             match rx.recv_timeout(Duration::from_millis(250)) {
                 Ok(cmd) => {
                     if let Err(e) = self.handle(cmd) {
@@ -229,7 +231,7 @@ impl Worker {
                     last_poll = Instant::now();
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    if last_poll.elapsed() >= Duration::from_millis(900) {
+                    if last_poll.elapsed() >= every {
                         self.poll();
                         last_poll = Instant::now();
                     }

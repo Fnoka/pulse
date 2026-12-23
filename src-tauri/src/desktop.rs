@@ -16,11 +16,12 @@ mod imp {
     use std::collections::HashSet;
     use windows::core::{HSTRING, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT, TRUE, WPARAM};
-    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
     use windows::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetCurrentProcess, GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
+        PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -58,6 +59,74 @@ mod imp {
 
     pub fn is_foreground(hwnd: isize) -> bool {
         unsafe { GetForegroundWindow() }.0 as isize == hwnd
+    }
+
+    /// Pulse passe après les autres programmes sur le processeur, ou reprend sa place normale.
+    pub fn yield_cpu(on: bool) {
+        unsafe {
+            let _ = SetPriorityClass(GetCurrentProcess(), if on { BELOW_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS });
+        }
+    }
+
+    /// Partie visible d'une fenêtre, sans l'ombre que Windows ajoute autour.
+    unsafe fn frame(hwnd: HWND) -> Option<RECT> {
+        let mut r = RECT::default();
+        let seen = DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32);
+        (seen.is_ok() || GetWindowRect(hwnd, &mut r).is_ok()).then_some(r)
+    }
+
+    /// Fenêtre affichée et pleine. Les surimpressions (Discord, NVIDIA…) sont transparentes : elles ne cachent rien.
+    unsafe fn hides(hwnd: HWND) -> bool {
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return false;
+        }
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if ex & (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) != 0 {
+            return false;
+        }
+        if ex & WS_EX_NOREDIRECTIONBITMAP.0 != 0 {
+            // Peut être transparente, sauf le cadre des applications du Microsoft Store.
+            let mut buf = [0u16; 64];
+            let n = GetClassNameW(hwnd, &mut buf).max(0) as usize;
+            if String::from_utf16_lossy(&buf[..n]) != "ApplicationFrameWindow" {
+                return false;
+            }
+        }
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
+        cloaked == 0
+    }
+
+    /// Cette fenêtre montre-t-elle quelque chose ? Non si elle est réduite, ou recouverte en entier par une autre.
+    pub fn on_screen(hwnd: isize) -> bool {
+        let me = HWND(hwnd as *mut _);
+        unsafe {
+            if !IsWindowVisible(me).as_bool() || IsIconic(me).as_bool() {
+                return false;
+            }
+            let Some(mut r) = frame(me) else { return true };
+            // Agrandie, une fenêtre peut dépasser un peu de son écran.
+            let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetMonitorInfoW(MonitorFromWindow(me, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+                let m = info.rcMonitor;
+                if r.right - r.left >= m.right - m.left - 40 {
+                    r = RECT { left: r.left.max(m.left), top: r.top.max(m.top), right: r.right.min(m.right), bottom: r.bottom.min(m.bottom) };
+                }
+            }
+            // Fenêtres placées devant, de la plus proche à la plus haute.
+            let mut above = GetWindow(me, GW_HWNDPREV);
+            for _ in 0..1000 {
+                let Ok(w) = above else { break };
+                if w.is_invalid() {
+                    break;
+                }
+                if hides(w) && frame(w).map(|f| f.left <= r.left && f.top <= r.top && f.right >= r.right && f.bottom >= r.bottom).unwrap_or(false) {
+                    return false;
+                }
+                above = GetWindow(w, GW_HWNDPREV);
+            }
+            true
+        }
     }
 
     /// Fenêtre active si elle est en plein écran (exclusif ou sans bordure).
@@ -174,6 +243,7 @@ mod stub {
     use super::Fullscreen;
     use std::collections::HashSet;
 
+    pub fn yield_cpu(_on: bool) {}
     pub fn foreground_pid() -> Option<u32> {
         None
     }

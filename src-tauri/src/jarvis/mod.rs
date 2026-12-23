@@ -199,6 +199,15 @@ async fn release(app: &AppHandle) {
     }
 }
 
+/// Un jeu est devant : l'IA rend la mémoire vidéo dès que la barre est fermée.
+pub fn free_gpu(app: &AppHandle) {
+    if window::is_open(app) || app.state::<JarvisState>().warmed.lock().is_none() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { release(&app).await });
+}
+
 /// Une partie commence : l'IA s'interrompt et rend la mémoire vidéo.
 pub fn on_game_start(app: &AppHandle) {
     app.state::<JarvisState>().cancel.notify_waiters();

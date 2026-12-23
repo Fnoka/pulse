@@ -87,6 +87,9 @@ pub struct Snapshot {
     pub uptime_secs: u64,
 }
 
+/// Rythme des mesures quand la fenêtre est ouverte mais que personne ne la voit.
+const UNSEEN_MS: u64 = 3_000;
+
 /// Identité matérielle d'une carte graphique : (fabricant, modèle, sous-système, révision).
 #[cfg(any(windows, test))]
 type HardwareId = (u32, u32, u32, u32);
@@ -114,6 +117,8 @@ pub struct SystemState {
     latest: Mutex<Option<Snapshot>>,
     interval_ms: AtomicU64,
     window_visible: AtomicBool,
+    /// Fenêtre affichée et pas entièrement recouverte : quelqu'un peut la voir.
+    on_screen: AtomicBool,
     /// Garder un rythme soutenu même fenêtre cachée (mode jeu).
     fast: AtomicBool,
     /// Usage de la carte graphique par processus (0 à 100).
@@ -127,6 +132,7 @@ impl SystemState {
             latest: Mutex::new(None),
             interval_ms: AtomicU64::new(1000),
             window_visible: AtomicBool::new(true),
+            on_screen: AtomicBool::new(true),
             fast: AtomicBool::new(false),
             gpu_by_pid: Mutex::new(HashMap::new()),
             wake: Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
@@ -145,6 +151,46 @@ pub fn set_window_visible(app: &AppHandle, visible: bool) {
     if visible {
         st.notify();
     }
+    set_on_screen(app, visible);
+}
+
+/// L'écran s'endort quand personne ne peut le voir : ni animation, ni dessin, et des mesures plus espacées.
+fn set_on_screen(app: &AppHandle, on: bool) {
+    let st = app.state::<SystemState>();
+    if st.on_screen.swap(on, Ordering::Relaxed) != on {
+        let _ = app.emit_to("main", "window://asleep", !on);
+        if on {
+            st.notify();
+        }
+    }
+}
+
+pub fn is_on_screen(app: &AppHandle) -> bool {
+    app.state::<SystemState>().on_screen.load(Ordering::Relaxed)
+}
+
+#[tauri::command]
+pub fn window_asleep(app: AppHandle) -> bool {
+    !is_on_screen(&app)
+}
+
+/// Remarque quand un jeu ou une autre fenêtre recouvre Pulse, ou quand Pulse est réduit.
+#[cfg(windows)]
+fn watch(app: AppHandle) {
+    let Some(hwnd) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize) else { return };
+    std::thread::Builder::new()
+        .name("pulse-presence".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            if is_window_visible(&app) {
+                let on = crate::desktop::on_screen(hwnd);
+                // La fenêtre a pu être rangée entre-temps.
+                if is_window_visible(&app) {
+                    set_on_screen(&app, on);
+                }
+            }
+        })
+        .ok();
 }
 
 pub fn is_window_visible(app: &AppHandle) -> bool {
@@ -181,6 +227,8 @@ pub fn system_snapshot(state: State<'_, SystemState>) -> Option<Snapshot> {
 
 pub fn start(app: AppHandle) {
     on_settings_changed(&app);
+    #[cfg(windows)]
+    watch(app.clone());
     std::thread::Builder::new()
         .name("pulse-system".into())
         .spawn(move || run(app))
@@ -311,9 +359,12 @@ fn run(app: AppHandle) {
         }
         tick = tick.wrapping_add(1);
 
-        // Fenêtre cachée (zone de notification) : on ralentit fortement.
-        let interval = if st.window_visible.load(Ordering::Relaxed) {
-            st.interval_ms.load(Ordering::Relaxed)
+        // Recouverte ou réduite : juste de quoi garder les courbes. Rangée près de l'horloge : on ralentit fortement.
+        let chosen = st.interval_ms.load(Ordering::Relaxed);
+        let interval = if st.on_screen.load(Ordering::Relaxed) {
+            chosen
+        } else if st.window_visible.load(Ordering::Relaxed) {
+            chosen.max(UNSEEN_MS)
         } else if st.fast.load(Ordering::Relaxed) {
             3_000
         } else {

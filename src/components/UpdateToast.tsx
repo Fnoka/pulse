@@ -20,7 +20,7 @@ export function UpdateToast() {
     <AnimatePresence>
       {show && u && (
         <motion.div
-          className="glass"
+          className="glass floating"
           style={{ position: "fixed", left: "50%", top: 52, zIndex: 800, padding: "0.6rem 0.7rem 0.6rem 1rem", borderRadius: 16, display: "flex", alignItems: "center", gap: 12, minWidth: 380, background: "color-mix(in srgb, var(--surface-solid) 85%, transparent)" }}
           initial={{ opacity: 0, y: -16, x: "-50%" }}
           animate={{ opacity: 1, y: 0, x: "-50%" }}

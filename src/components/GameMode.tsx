@@ -2,7 +2,7 @@ import { EyeOff, Gamepad2, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { invoke, listen } from "../lib/ipc";
 import { bytes, capitalize, duration, hm } from "../lib/format";
-import { useApp } from "../lib/store";
+import { useApp, useLive } from "../lib/store";
 import type { GameSession, GamesReport } from "../lib/types";
 import { CardTitle, Confirm, Empty, Glass, Skeleton, Tip } from "./ui";
 
@@ -41,7 +41,7 @@ export function GameMode({ delay = 0 }: { delay?: number }) {
   }, []);
   useEffect(() => {
     load();
-    const id = window.setInterval(load, REFRESH_MS);
+    const id = window.setInterval(() => useLive.getState().asleep || load(), REFRESH_MS);
     let unlisten: (() => void) | undefined;
     let disposed = false;
     listen("game://ended", () => {

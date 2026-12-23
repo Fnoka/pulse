@@ -83,12 +83,18 @@ const NOT_GAMES: &[&str] = &[
     "ui32", "vrmonitor", "photos", "nvidia app", "nvidia share", "pulse", "lockapp",
 ];
 
+/// Rangé dans une bibliothèque de jeux connue (Steam, Epic…).
+fn from_library(path: &str) -> bool {
+    let p = path.to_lowercase();
+    LIBRARIES.iter().any(|l| p.contains(l))
+}
+
 fn looks_like_game(path: &str, gpu: Option<f32>, ignored: &[String]) -> bool {
     let p = path.to_lowercase();
     if desktop::is_windows_component(&p) || NOT_GAMES.contains(&desktop::file_stem(&p)) || ignored.iter().any(|i| i.eq_ignore_ascii_case(path)) {
         return false;
     }
-    LIBRARIES.iter().any(|l| p.contains(l)) || gpu.map(|g| g >= MIN_GPU).unwrap_or(false)
+    from_library(&p) || gpu.map(|g| g >= MIN_GPU).unwrap_or(false)
 }
 
 /// Nom du jeu : dossier de la bibliothèque, sinon description du programme, titre de la fenêtre ou nom du fichier.
@@ -239,6 +245,8 @@ fn run(app: AppHandle) {
     let mut candidate: Option<Candidate> = None;
     let mut tracker: Option<Tracker> = None;
     let mut last = Instant::now();
+    // Programme au premier plan, et s'il vient d'une bibliothèque de jeux.
+    let mut front = (0u32, false);
     loop {
         std::thread::sleep(TICK);
         let elapsed = last.elapsed();
@@ -273,6 +281,7 @@ fn run(app: AppHandle) {
             let t = tracker.take().unwrap();
             *state.active.lock() = None;
             state.playing.store(false, Ordering::Relaxed);
+            desktop::yield_cpu(false);
             system::set_fast(&app, false);
             if !dismissed && t.long_enough() {
                 finish(&app, &t.session);
@@ -284,6 +293,14 @@ fn run(app: AppHandle) {
         let Some(full) = full else {
             if candidate.take().is_some() {
                 system::set_fast(&app, false);
+            }
+            // Jeu en fenêtre : pas de session, mais l'IA lui rend aussi la carte graphique.
+            let pid = desktop::foreground_pid().unwrap_or(0);
+            if pid != front.0 {
+                front = (pid, enabled && desktop::process_path(pid).map(|p| from_library(&p) && looks_like_game(&p, None, &ignored(&db))).unwrap_or(false));
+            }
+            if front.1 {
+                crate::jarvis::free_gpu(&app);
             }
             continue;
         };
@@ -306,6 +323,7 @@ fn run(app: AppHandle) {
         let t = Tracker::new(full.pid, path, name, since.as_secs_f64());
         *state.active.lock() = Some(t.session.clone());
         state.playing.store(true, Ordering::Relaxed);
+        desktop::yield_cpu(true);
         crate::jarvis::on_game_start(&app);
         tracker = Some(t);
         candidate = None;

@@ -207,7 +207,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 /// `None` quand la fenêtre est cachée : inutile de mesurer ce que personne ne regarde.
 #[tauri::command]
 pub async fn apps_top(app: AppHandle) -> AppResult<Option<AppsReport>> {
-    if !system::is_window_visible(&app) {
+    if !system::is_on_screen(&app) {
         return Ok(None);
     }
     blocking(move || Some(report(&app))).await

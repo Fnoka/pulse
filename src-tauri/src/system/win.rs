@@ -270,3 +270,22 @@ impl Drop for Collector {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Une mesure revient souvent, même pendant un jeu : elle doit rester brève.
+    #[test]
+    fn sampling_is_brief() {
+        let mut c = Collector::new();
+        c.sample();
+        let t = std::time::Instant::now();
+        for _ in 0..10 {
+            c.sample();
+        }
+        let each = t.elapsed() / 10;
+        println!("mesure de la carte graphique : {each:?}");
+        assert!(each.as_millis() < 250, "{each:?}");
+    }
+}
