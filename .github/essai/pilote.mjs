@@ -115,6 +115,8 @@ if (process.env.PULSE_VOIX) {
   });
   await step("appel, décrocher", async () => {
     await bar.click('[aria-label="Appeler Jarvis"]');
+    // La souris pilotée resterait posée sur la barre, qui attendrait alors qu'on s'en serve.
+    await bar.mouse.move(-50, -50);
     await until("micro ouvert", async () => {
       const why = await bar.locator(".jv-heard").textContent({ timeout: 50 }).catch(() => null);
       if (why) throw new Error("message affiché : " + why);

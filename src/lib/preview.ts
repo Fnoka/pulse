@@ -162,6 +162,9 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "voice_key": mem.voiceKey = a.key; return null as T;
     case "voice_choose": await new Promise((r) => setTimeout(r, 600)); Object.assign(mem.voice as object, { voiceId: a.id, voiceName: "Voix d'exemple" }); return "Voix d'exemple" as T;
     case "voice_take": { const q = (window as any).__heard ?? null; (window as any).__heard = null; return q as T; }
+    case "jarvis_rest":
+      if (mem.call) (window as any).__emit("jarvis://tuck", null);
+      return null as T;
     case "voice_call_state": return (mem.call ?? null) as T;
     case "voice_call_start":
       mem.call = { since: Date.now() - 151_000, live: true, muted: false };

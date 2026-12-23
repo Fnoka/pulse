@@ -248,6 +248,8 @@ export function Bar() {
     const turn = scroll.current?.querySelector(".jv-turn:last-child");
     (turn?.querySelector(".jv-consent") ?? turn)?.scrollIntoView({ block: "start" });
   }, [talk, small]);
+  // La fenêtre change de taille sous la souris : elle a pu la quitter sans que rien ne le dise.
+  useEffect(() => setHovered(false), [small]);
 
   const patch = (id: number, p: Partial<Exchange>) => setTalk((t) => t.map((x) => (x.id === id ? { ...x, ...p } : x)));
   const pending = talk.find((x) => x.draft);
@@ -451,13 +453,13 @@ export function Bar() {
 
   if (small)
     return (
-      <div className="jv-wrap" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+      <div className="jv-wrap">
         <CallPill call={call} status={status} active={busy || speaking}>{meter}</CallPill>
       </div>
     );
 
   return (
-    <div className="jv-wrap" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+    <div className="jv-wrap" onMouseMove={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       <div className="jv" ref={panel}>
         <form
           onSubmit={(e) => {
