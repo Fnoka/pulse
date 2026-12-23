@@ -4,7 +4,7 @@
 //! quelque chose passe par `command` et `actions`, après validation par l'utilisateur.
 use super::facts::{change, date, duration, gigabytes, money, money_diff, near, hour, number, plural, Block};
 use super::intent::{self, Call, Period};
-use super::{brief, steam};
+use super::{brief, outside, steam};
 use crate::{
     agenda, apps,
     db::Db,
@@ -101,6 +101,31 @@ pub const TOOLS: &[Tool] = &[
         description: "Sur internet, les dernières notes de mise à jour officielles d'un jeu présent sur Steam : buffs, nerfs, équilibrage d'un personnage.",
         params: &[("jeu", "nom du jeu ; vide pour le jeu en cours ou le dernier joué"), ("sujet", "personnage, arme ou carte à chercher")],
     },
+    Tool {
+        name: outside::NEWS,
+        access: Access::Read,
+        step: "Je regarde l'actualité",
+        description: "Sur internet, les titres de la presse du jour, ou les articles récents sur un sujet.",
+        params: &[
+            ("rubrique", "une, france, monde, sport, economie, politique, tech, sciences, sante ou culture"),
+            ("sujet", "personne, lieu ou événement à chercher dans l'actualité, en quelques mots"),
+            ("numero", "1 à 4 pour développer un titre déjà donné, ou suite pour les titres suivants"),
+        ],
+    },
+    Tool {
+        name: outside::WEATHER,
+        access: Access::Read,
+        step: "Je regarde le ciel",
+        description: "Sur internet, la météo : temps actuel et prévisions sur une semaine.",
+        params: &[("ville", "nom de la ville ; vide pour celle de l'utilisateur"), ("jour", "aujourdhui, demain, apres-demain, week-end, semaine, ou un jour comme jeudi")],
+    },
+    Tool {
+        name: outside::WIKI,
+        access: Access::Read,
+        step: "Je me renseigne",
+        description: "Sur internet, Wikipédia : une personne, un lieu, une œuvre, un jeu, un événement, un mot ou une notion. Pour toute question de culture générale.",
+        params: &[("sujet", "ce qu'il faut chercher, en quelques mots, orthographe corrigée")],
+    },
 ];
 
 pub fn find(name: &str) -> Option<&'static Tool> {
@@ -146,6 +171,7 @@ pub async fn run(app: &AppHandle, call: &Call) -> AppResult<Block> {
         "parties" => played(&app.state::<Db>(), &period("30_jours")?, arg("jeu")),
         "agenda" => calendar(&app.state::<Db>(), &period("7_prochains_jours")?),
         "notes_de_jeu" => steam::patch_notes(app, arg("jeu"), arg("sujet")).await,
+        n if outside::is(n) => outside::run(app, call).await,
         _ => Err(AppError::msg("Consultation indisponible")),
     }
 }

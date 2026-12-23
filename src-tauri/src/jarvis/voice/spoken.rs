@@ -101,7 +101,7 @@ re!(MONEY, r"([+\-−]?){NUM}{S}(€|\$|£)");
 re!(PERCENT, r"([+\-−]?){NUM}{S}%");
 re!(CLOCK, r"\b(\d{{1,2}})(?::|{S}h{S})(\d{{2}})(?:{S}min)?\b");
 re!(HOURS, r"\b(\d+){S}h\b");
-re!(UNIT, r"([+\-−]?){NUM}{S}(°C|Go|Mo|To|GHz|MHz|Mb/s|kb/s|min|ms|s|j)(?:[^\p{{L}}\d]|$)");
+re!(UNIT, r"([+\-−]?){NUM}{S}(°C|km/h|Go|Mo|To|GHz|MHz|Mb/s|kb/s|min|ms|s|j)(?:[^\p{{L}}\d]|$)");
 re!(VERSION, r"\b(\d+)\.(\d+)\b");
 re!(PLAIN, r"([+\-−]?){NUM}(?:{S}(\p{{L}}+))?");
 re!(ACRONYM, r"\b(CPU|GPU|RAM|SSD|FPS|max|min|vs|n°)\b");
@@ -165,6 +165,7 @@ pub fn spoken(text: &str) -> String {
         let n = digits(&c[2]);
         let word = match &c[4] {
             "°C" => plural(n, "degré"),
+            "km/h" => format!("{} heure", plural(n, "kilomètre")),
             "Go" => plural(n, "gigaoctet"),
             "Mo" => plural(n, "mégaoctet"),
             "To" => plural(n, "téraoctet"),

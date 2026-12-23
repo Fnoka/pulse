@@ -1,6 +1,6 @@
 [package]
 name = "pulse"
-version = "1.4.0"
+version = "1.5.0"
 description = "Pulse — centre de contrôle personnel"
 authors = ["Pulse"]
 edition = "2021"

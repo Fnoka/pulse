@@ -21,6 +21,9 @@ pub struct Block {
     /// Extrait de texte externe (notes de mise à jour d'un jeu).
     pub excerpt: Option<String>,
     pub link: Option<String>,
+    /// Pages d'où viennent ces informations, montrées sous la réponse.
+    #[serde(skip)]
+    pub sources: Vec<super::claude::Source>,
 }
 
 impl Block {
@@ -155,6 +158,10 @@ pub fn hour(t: chrono::NaiveTime) -> String {
 
 /// Garde les premières phrases : `max` au plus, et pas plus de 240 caractères au-delà de la première.
 pub fn brief(text: &str, max: usize) -> String {
+    brief_to(text, max, 240)
+}
+
+pub fn brief_to(text: &str, max: usize, chars: usize) -> String {
     // Une seule ligne, sans toucher aux espaces insécables des montants.
     let flat = text.split([' ', '\n', '\r', '\t']).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
     let c: Vec<char> = flat.chars().collect();
@@ -169,7 +176,7 @@ pub fn brief(text: &str, max: usize) -> String {
         if !end {
             continue;
         }
-        if count > 0 && i + 1 > 240 {
+        if count > 0 && i + 1 > chars {
             break;
         }
         (kept, count) = (i + 1, count + 1);

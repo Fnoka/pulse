@@ -181,6 +181,7 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "jarvis_context": return { game: new URLSearchParams(location.search).has("jeu") ? "Marvel Rivals" : null, claude: true } as T;
     case "jarvis_status": return {
       config: (mem.jarvis ??= { enabled: true, shortcut: "Alt+J", model: "" }), shortcutError: null, version: "0.9.2",
+      outside: (mem.outside ??= { enabled: true, place: null }),
       claude: (mem.claude ??= { config: { enabled: false, cap: 5 }, hasKey: false, spent: 0.42 }),
       models: [{ name: "qwen3:8b", size: 5.2e9, tools: true, thinking: true }], used: "qwen3:8b",
       suggested: [{ name: "qwen3:8b", hint: "5,2 Go, le plus fiable" }, { name: "qwen3:4b", hint: "2,5 Go, plus rapide et plus léger" }],
@@ -203,6 +204,10 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "jarvis_action_confirm": return { text: "C'est noté.", undo: "u2" } as T;
     case "jarvis_action_undo": return "C'est annulé." as T;
     case "jarvis_configure": mem.jarvis = a.value; return null as T;
+    case "jarvis_outside_configure": {
+      const old = mem.outside as any;
+      return (mem.outside = { enabled: a.enabled, place: a.city == null ? old?.place ?? null : a.city ? { name: a.city, region: "Auvergne-Rhône-Alpes, France" } : null }) as T;
+    }
     case "jarvis_test":
       await new Promise((r) => setTimeout(r, 900));
       return { model: "qwen3:8b", loadSeconds: 4.2, seconds: 1.8, gpu: 1, answer: "74,50 €", ok: true } as T;
@@ -211,6 +216,10 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
       const block = (title: string, lines: [string, string][], more = {}) => ({ title, headline: "", lines: lines.map(([label, value]) => ({ label, value })), alerts: [], excerpt: null, link: null, ...more });
       const base = { suggest: false, sources: [], cost: null, actions: [], exclusive: false, undo: null };
       const card = (title: string, lines: [string, string][], button: string, danger = false) => ({ id: title + lines[0][1], title, lines: lines.map(([label, value]) => ({ label, value })), button, danger });
+      if (/actualit/i.test(a.question))
+        return { ...base, by: "pulse", note: null, text: "À la une : Une trêve de Noël en discussion en Ukraine. Verglas : quatre départements en vigilance jaune. Les Françaises championnes d'Europe de handball.",
+          sources: [{ title: "franceinfo : Une trêve de Noël en discussion en Ukraine", url: "https://www.franceinfo.fr/a" }, { title: "franceinfo : Verglas : quatre départements en vigilance jaune", url: "https://www.franceinfo.fr/b" }],
+          blocks: [block("Actualité à la une", [], { excerpt: "1. Une trêve de Noël en discussion en Ukraine\nLes négociations reprennent lundi, avec un échange de prisonniers au programme.\n\n2. Verglas : quatre départements en vigilance jaune\nPrudence sur les routes du quart nord-est." })] } as T;
       if (/th[eè]me/i.test(a.question)) return { ...base, by: "pulse", note: null, blocks: [], text: "C'est fait.", undo: "u1" } as T;
       if (/supprime/i.test(a.question))
         return { ...base, by: "pulse", note: null, blocks: [], text: "J'en vois plusieurs. Laquelle je supprime ?", exclusive: true, actions: [

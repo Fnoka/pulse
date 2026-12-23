@@ -3,6 +3,13 @@
 Ce fichier est affiché dans Pulse après chaque mise à jour, et sur la page de chaque version.
 Une version : `## numéro | date | titre`, puis une ligne par nouveauté.
 
+## 1.5.0 | 2026-12-23 | Jarvis suit l'actualité
+- Demandez-lui les actualités : il donne les titres du jour, en France, dans le monde ou en sport, puis développe celui qui vous intéresse.
+- La météo, avec vos mots : « il va pleuvoir demain ? », « quel temps ce week-end à Lyon ? »
+- Une personne, un lieu, un mot : il se renseigne sur Wikipédia et vous raconte l'essentiel.
+- Tout cela sans Claude, même en pleine partie. Seul le sujet de votre question part, jamais vos données.
+- Les pages d'où viennent ses réponses s'affichent dessous.
+
 ## 1.4.0 | 2026-12-23 | Appelez Jarvis
 - Une vraie conversation à la voix : Jarvis écoute, répond, et réécoute jusqu'à ce que vous raccrochiez. Bouton téléphone dans sa barre, ou dites « on s'appelle ».
 - Vous pouvez lui couper la parole, couper votre micro, et dire « au revoir » pour raccrocher.

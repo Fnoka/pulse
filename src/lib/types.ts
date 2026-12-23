@@ -137,6 +137,8 @@ export interface ClaudeDraft {
 }
 export interface JarvisStatus {
   config: { enabled: boolean; shortcut: string; model: string };
+  /** actualité, météo, Wikipédia */
+  outside: { enabled: boolean; place: { name: string; region: string } | null };
   claude: { config: { enabled: boolean; cap: number }; hasKey: boolean; spent: number };
   shortcutError: string | null;
   version: string | null;

@@ -197,7 +197,7 @@ await step("messages, code", async () => {
   return "code créé";
 });
 for (const n of ["Business", "Finances", "Agenda", "Messages", "PC", "Média", "Accueil", "Paramètres"]) await step(`page ${n}`, async () => { await go(n); await wait(1200); });
-for (const question of ["éteins la musique", "ouvre calculator", "va sur youtube", "ouvre un truc inconnu", "j'ai des messages ?", "envoie à Sam : j'arrive", "mets le thème clair", "combien j'ai dépensé ce mois-ci"]) await step(`Jarvis : ${question}`, () => call("jarvis_ask", { question }));
+for (const question of ["éteins la musique", "ouvre calculator", "va sur youtube", "ouvre un truc inconnu", "j'ai des messages ?", "envoie à Sam : j'arrive", "mets le thème clair", "combien j'ai dépensé ce mois-ci", "quelles sont les actualités ?", "parle-moi du premier", "l'actualité mondiale", "quel temps fait-il ?", "à Lyon", "et demain ?", "c'est qui Clint Eastwood ?"]) await step(`Jarvis : ${question}`, () => call("jarvis_ask", { question }));
 for (let i = 1; i <= 4; i++) {
   await step(`fermeture ${i}`, quit);
   await step(`relance ${i}`, async () => { await start(); await wait(9000); });

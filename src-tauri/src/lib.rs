@@ -318,6 +318,7 @@ pub fn run() {
             jarvis::jarvis_context,
             jarvis::jarvis_status,
             jarvis::jarvis_configure,
+            jarvis::outside::jarvis_outside_configure,
             jarvis::jarvis_test,
             jarvis::jarvis_pull,
             games::games_state,

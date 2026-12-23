@@ -81,3 +81,10 @@ jobs:
           tzutil /s "Romance Standard Time"
           $env:PULSE_TEST_VOICE = "$env:GITHUB_WORKSPACE\voix"
           cargo test --locked -- --nocapture
+
+      # Presse, météo, Wikipédia : les vraies réponses. Un site en panne ne doit pas bloquer Pulse.
+      - name: Sources extérieures
+        shell: pwsh
+        continue-on-error: true
+        working-directory: src-tauri
+        run: cargo test --locked -- --ignored live_ --nocapture

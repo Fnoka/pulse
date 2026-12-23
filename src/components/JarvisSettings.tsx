@@ -1,4 +1,4 @@
-import { Activity, AppWindow, CircleCheck, Download, Plus, RefreshCw, Sparkles, Trash2, Wand2 } from "lucide-react";
+import { Activity, AppWindow, CircleCheck, Download, Globe, Plus, RefreshCw, Sparkles, Trash2, Wand2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, invoke, isTauri, listen, openExternal } from "../lib/ipc";
 import { useApp } from "../lib/store";
@@ -57,6 +57,44 @@ function Shortcut({ value, onChange }: { value: string; onChange: (v: string) =>
     <button className="btn sm num" onClick={() => setListening(!listening)} style={{ minWidth: 110 }}>
       {listening ? "Appuyez sur les touches…" : pretty(value)}
     </button>
+  );
+}
+
+/** Actualité, météo, Wikipédia : Pulse va les chercher lui-même, sans Claude. */
+function Outside({ value, onChange }: { value: JarvisStatus["outside"]; onChange: () => void }) {
+  const { toast, fail } = useApp();
+  const [city, setCity] = useState(value.place?.name ?? "");
+  const [busy, setBusy] = useState(false);
+  const save = async (enabled: boolean, city: string | null) => {
+    setBusy(true);
+    try {
+      const c = await invoke<JarvisStatus["outside"]>("jarvis_outside_configure", { enabled, city });
+      if (city != null) {
+        setCity(c.place?.name ?? "");
+        toast(c.place ? `Météo de ${c.place.name}` : "Ville oubliée", "ok");
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+      onChange();
+    }
+  };
+  return (
+    <Glass delay={0.02}>
+      <CardTitle icon={<Globe size={15} />}>Le monde extérieur</CardTitle>
+      <Row label="Actualité, météo et Wikipédia" hint="Sans Claude et sans compte. Seul le sujet de votre question part, comme un nom ou une ville. Vos données restent sur ce PC">
+        <Switch on={value.enabled} onChange={(v) => save(v, null)} label="Actualité, météo et Wikipédia" />
+      </Row>
+      {value.enabled && (
+        <Row label="Votre ville" hint={value.place ? [value.place.name, value.place.region].filter(Boolean).join(", ") : "Pour la météo. Sinon, Jarvis vous la demandera la première fois"}>
+          <form className="row" onSubmit={(e) => { e.preventDefault(); save(true, city); }}>
+            <input className="input" style={{ width: 170, height: "1.95rem", fontSize: "0.8rem" }} value={city} onChange={(e) => setCity(e.target.value)} placeholder="Lyon" aria-label="Votre ville" maxLength={60} />
+            <button className="btn sm" disabled={busy || city.trim() === (value.place?.name ?? "")}>Enregistrer</button>
+          </form>
+        </Row>
+      )}
+    </Glass>
   );
 }
 
@@ -310,10 +348,14 @@ export function JarvisSettings() {
         </div>
       )}
     </Glass>
+    <Outside value={s.outside} onChange={load} />
     <Glass delay={0.04}>
-      <CardTitle icon={<Wand2 size={15} />}>Ce que vous pouvez lui demander de faire</CardTitle>
+      <CardTitle icon={<Wand2 size={15} />}>Ce que vous pouvez lui demander</CardTitle>
       <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", gap: "10px 22px", fontSize: "0.82rem", lineHeight: 1.5 }}>
         {[
+          ["Actualité", "Quelles sont les actualités ? Parle-moi du premier"],
+          ["Météo", "Il va pleuvoir demain ?"],
+          ["Culture générale", "C'est qui Clint Eastwood ?"],
           ["Finances", "Ajoute une dépense de 25 € au restaurant hier"],
           ["Agenda", "Ajoute un rendez-vous dentiste demain à 15 h"],
           ["Modifier", "Décale le dentiste à vendredi 16 h"],

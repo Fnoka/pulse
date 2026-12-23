@@ -43,8 +43,13 @@ fn tokens(q: &str) -> Vec<String> {
 }
 
 /// Présence d'un mot ou d'une expression entière (jamais un morceau de mot).
-fn has(padded: &str, keys: &[&str]) -> bool {
+pub fn has(padded: &str, keys: &[&str]) -> bool {
     keys.iter().any(|k| padded.contains(&format!(" {k} ")))
+}
+
+/// Question réduite à ses mots, entourée d'espaces pour chercher des expressions entières.
+pub fn padded(q: &str) -> String {
+    format!(" {} ", tokens(q).join(" "))
 }
 
 pub fn category(text: &str) -> Option<(&'static str, &'static str)> {
@@ -230,7 +235,7 @@ pub fn is_brief(question: &str) -> bool {
     general && specific(&p).is_empty() && !has(&p, PATCH)
 }
 
-fn specific(p: &str) -> Vec<&'static str> {
+pub fn specific(p: &str) -> Vec<&'static str> {
     const DOMAINS: &[(&str, &[&str])] = &[
         ("ventes", &["vente", "ventes", "vendu", "vendus", "shopify", "commande", "commandes", "chiffre d affaires", "boutique", "panier", "paniers", "visiteurs", "produit", "produits", "clients"]),
         ("finances", &["depense", "depenses", "depenser", "toutes les categories", "argent", "solde", "budget", "budgets", "epargne", "epargner", "economies", "livret", "mis de cote", "mettre de cote", "revenu", "revenus", "salaire", "gagne", "touche", "recu combien", "finance", "finances", "coute", "paye", "payes", "banque", "bancaire", "compte", "euros"]),
@@ -330,6 +335,9 @@ fn guess_one(question: &str, game: Option<&str>, last: &[Call], today: NaiveDate
         }
         return vec![Call::new("notes_de_jeu", args)];
     }
+    if let Some(c) = super::outside::guess(question, &p, last) {
+        return vec![c];
+    }
     if is_brief(question) {
         return vec![Call::new("resume", json!({}))];
     }
@@ -352,7 +360,7 @@ fn guess_one(question: &str, game: Option<&str>, last: &[Call], today: NaiveDate
         }
         return last
             .iter()
-            .filter(|c| !matches!(c.name.as_str(), "resume" | "etat_pc" | "applications" | "notes_de_jeu"))
+            .filter(|c| !matches!(c.name.as_str(), "resume" | "etat_pc" | "applications" | "notes_de_jeu") && !super::outside::is(&c.name))
             .map(|c| {
                 let mut c = c.clone();
                 if let Some(w) = &when {
@@ -419,7 +427,8 @@ mod tests {
         assert_eq!(g("Mon PC chauffe ?"), one("etat_pc", json!({})));
         assert_eq!(g("Qu'est-ce que j'ai demain ?"), one("agenda", json!({"periode": "demain"})));
         assert_eq!(g("J'ai joué combien de temps cette semaine ?"), one("parties", json!({"periode": "cette_semaine"})));
-        assert_eq!(g("Quelle est la capitale du Pérou ?"), vec![]);
+        assert_eq!(g("Quelle est la capitale du Pérou ?"), one("encyclopedie", json!({"sujet": "capitale du Pérou"})));
+        assert_eq!(g("Il pleut demain et quelles sont les actualités ?"), vec![Call::new("meteo", json!({"jour": "demain"})), Call::new("actualites", json!({}))]);
         // « bilan » d'un domaine précis : pas le résumé général.
         assert_eq!(g("bilan de mes ventes"), one("ventes", json!({})));
         // Deux demandes en une : chacune sa période.
