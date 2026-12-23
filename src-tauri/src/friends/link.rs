@@ -12,8 +12,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{protocol::WebSocketConfig, Message as Frame};
 
-/// Relais de Pulse. Vide tant qu'il n'est pas en ligne : la page l'indique.
-const SERVER: &str = "";
+/// Relais de Pulse (dossier `serveur`). Vide, la page Amis indique qu'il n'est pas ouvert.
+const SERVER: &str = "wss://pulse-relais.pulse-amis.workers.dev/ws";
 
 const PING: Duration = Duration::from_secs(40);
 /// Sans nouvelles depuis ce délai (veille, Wi-Fi perdu), la connexion est refaite.

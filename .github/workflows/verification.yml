@@ -28,6 +28,8 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run essai
+      - name: Celui qui est en ligne
+        run: npm run essai -- pulse-relais.pulse-amis.workers.dev
 
   windows:
     runs-on: windows-latest

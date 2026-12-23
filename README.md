@@ -107,7 +107,7 @@ Désactivé tant qu'un nom n'est pas choisi dans la page Amis.
 - **Jarvis** : « envoie à Sam : j'arrive » (avec validation), « j'ai des messages ? ». Le texte d'un ami n'est jamais donné à une IA ; il n'est lu à voix haute, donc envoyé à ElevenLabs, que si l'option est activée.
 - **Pendant une partie** : aucune notification, un résumé après.
 
-**Relais** (`serveur/`) : Cloudflare Workers et un Durable Object SQLite. `npm run essai` le teste sur le moteur de Cloudflare, en local ; `npm run publier` le met en ligne. Son adresse est dans `src-tauri/src/friends/link.rs`.
+**Relais** (`serveur/`) : Cloudflare Workers et un Durable Object SQLite. `npm run essai` le teste sur le moteur de Cloudflare, en local (ou celui en ligne : `npm run essai -- pulse-relais.pulse-amis.workers.dev`) ; `npm run publier` le met en ligne. Son adresse est dans `src-tauri/src/friends/link.rs`.
 
 ### Mode jeu
 Un jeu est reconnu après 10 s en plein écran s'il vient d'une bibliothèque connue (Steam, Epic, Xbox…) ou s'il utilise au moins 15 % de la carte graphique ; navigateurs et lecteurs vidéo sont exclus. Les parties de plus de 2 minutes sont enregistrées avec durée, usage moyen et température maximale de la carte graphique. Les mises à jour automatiques attendent la fin de la partie. Un jeu en mode fenêtré n'est pas détecté.

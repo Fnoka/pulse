@@ -1,4 +1,5 @@
-// Essai du relais réel (moteur de Cloudflare, en local) : node essais/relais.test.mjs
+// Essai du relais sur le moteur de Cloudflare, en local : node essais/relais.test.mjs
+// Ou de celui qui est en ligne : node essais/relais.test.mjs pulse-relais.pulse-amis.workers.dev
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -7,12 +8,16 @@ import { join } from "node:path";
 import { randomBytes, webcrypto as crypto } from "node:crypto";
 
 const PORT = 8797;
-const HOST = `127.0.0.1:${PORT}`;
+const ONLINE = process.argv[2];
+const HOST = ONLINE ?? `127.0.0.1:${PORT}`;
+const [HTTP, WS] = ONLINE ? ["https", "wss"] : ["http", "ws"];
 const store = mkdtempSync(join(tmpdir(), "relais-"));
-const server = spawn("npx", ["wrangler", "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", store], { stdio: ["ignore", "pipe", "pipe"], detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } });
+const server = ONLINE ? null : spawn("npx", ["wrangler", "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", store], { stdio: ["ignore", "pipe", "pipe"], detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } });
 let log = "";
-for (const s of [server.stdout, server.stderr]) s.on("data", (d) => (log += d));
+for (const s of server ? [server.stdout, server.stderr] : []) s.on("data", (d) => (log += d));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Le temps que tout ce qui doit arriver soit arrivé. */
+const settle = () => wait(ONLINE ? 1500 : 300);
 const b64 = (b) => Buffer.from(b).toString("base64url");
 const lookup = () => b64(randomBytes(32));
 
@@ -27,7 +32,7 @@ class Client {
     this.inbox = [];
     this.replies = new Map();
     this.closed = null;
-    this.ws = new WebSocket(`ws://${HOST}/ws`);
+    this.ws = new WebSocket(`${WS}://${HOST}/ws`);
     this.ws.addEventListener("close", (e) => (this.closed = e.code));
     let greet, ready;
     const hello = new Promise((r) => (greet = r));
@@ -43,7 +48,7 @@ class Client {
     const nonce = await hello;
     const sig = await crypto.subtle.sign({ name: "Ed25519" }, forge ? (await Client.make()).keys.privateKey : this.keys.privateKey, new TextEncoder().encode(`pulse-relais-1|${host}|${nonce}`));
     this.ws.send(JSON.stringify({ t: "auth", id: this.id, sig: b64(sig) }));
-    await Promise.race([this.isReady, wait(1500)]);
+    await Promise.race([this.isReady, wait(ONLINE ? 4000 : 1500)]);
     return this;
   }
   ask(t, more = {}) {
@@ -63,7 +68,7 @@ class Client {
   }
   async leave() {
     this.ws.close();
-    await wait(200);
+    await settle();
   }
 }
 const ok = async (p) => assert.equal((await p).t, "ok");
@@ -75,9 +80,9 @@ const no = async (p, why) => {
 
 const steps = {
   async "seul un WebSocket identifié est accepté"() {
-    assert.equal((await fetch(`http://${HOST}/`)).status, 200);
-    assert.equal((await fetch(`http://${HOST}/autre`)).status, 404);
-    assert.equal((await fetch(`http://${HOST}/ws`)).status, 426);
+    assert.equal((await fetch(`${HTTP}://${HOST}/`)).status, 200);
+    assert.equal((await fetch(`${HTTP}://${HOST}/autre`)).status, 404);
+    assert.equal((await fetch(`${HTTP}://${HOST}/ws`)).status, 426);
     const a = await (await Client.make()).connect({ forge: true });
     assert.equal(a.closed, 4001, "signature d'un autre");
     const b = await (await Client.make()).connect({ host: "autre.serveur" });
@@ -123,21 +128,22 @@ const steps = {
     for (const id of ["message-2", "message-3", "message-2"]) await ok(b.ask("send", { to: a.id, id, body: id }));
     await a.connect();
     assert.deepEqual([(await a.next("message")).ref, (await a.next("message")).ref], ["message-2", "message-3"]);
-    await wait(200);
+    await settle();
     assert.equal(a.inbox.length, 0);
     // Non confirmés : renvoyés à la connexion suivante, qui remplace l'ancienne.
     const old = a.ws;
     await a.connect();
-    await wait(200);
+    await settle();
     assert.equal(old.readyState, 3);
     assert.equal(a.inbox.length, 2);
     a.ws.send("ping");
-    await wait(150);
+    await settle();
     assert.ok(a.pong);
 
     await ok(a.ask("remove", { id: b.id }));
     assert.equal((await b.next("removed")).from, a.id);
     await no(b.ask("send", { to: a.id, id: "message-4", body: "x" }), /plus amis/);
+    await Promise.all([a, b, c].map((x) => ok(x.ask("forget"))));
     await Promise.all([a, b, c].map((x) => x.leave()));
   },
   async "limites et oubli"() {
@@ -154,11 +160,12 @@ const steps = {
     await ok(a.ask("forget"));
     assert.equal((await b.next("removed")).from, a.id);
     await no(b.ask("send", { to: a.id, id: "message-1", body: "x" }), /plus amis/);
+    await ok(b.ask("forget"));
     // Rafale : freinée, sans couper la connexion.
     const all = await Promise.all(Array.from({ length: 90 }, () => a.ask("cancel", { lookup: code })));
     assert.ok(all.some((r) => /trop de demandes/.test(r.why ?? "")));
     a.ws.send("x".repeat(30_000));
-    await wait(300);
+    await settle();
     assert.equal(a.closed, 4002);
   },
 };
@@ -166,8 +173,8 @@ const steps = {
 let failed = 0;
 try {
   for (let i = 0; ; i++) {
-    if (await fetch(`http://${HOST}/`).then((r) => r.ok, () => false)) break;
-    if (i > 120) throw new Error("le relais local n'a pas démarré");
+    if (await fetch(`${HTTP}://${HOST}/`).then((r) => r.ok, () => false)) break;
+    if (i > 120) throw new Error("le relais ne répond pas");
     await wait(500);
   }
   for (const [name, run] of Object.entries(steps)) {
@@ -184,7 +191,7 @@ try {
   console.log(String(e));
 } finally {
   try {
-    process.kill(-server.pid);
+    if (server) process.kill(-server.pid);
   } catch {
     server.kill();
   }
