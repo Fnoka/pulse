@@ -1,8 +1,8 @@
-import { Check, CheckCheck, Clock, Copy, Lock, MessagesSquare, Send, Settings2, TriangleAlert, UserPlus, Users, X } from "lucide-react";
+import { Check, CheckCheck, Clock, Copy, Lock, MessagesSquare, Send, Settings2, TriangleAlert, Users, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Confirm, Empty, Glass, Modal, Seg, Switch } from "../components/ui";
+import { Confirm, Glass, Modal, Switch } from "../components/ui";
 import { invoke, listen } from "../lib/ipc";
-import { useFriends } from "../lib/friends";
+import { person, useFriends } from "../lib/friends";
 import { useApp } from "../lib/store";
 import type { Friend, FriendMessage, FriendsStatus } from "../lib/types";
 
@@ -17,8 +17,6 @@ const day = (t: number) => {
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
 const hour = (t: number) => new Date(t).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-/** Dans la liste : l'heure aujourd'hui, sinon le jour. */
-const brief = (t: number) => (new Date(t).toDateString() === new Date().toDateString() ? hour(t) : new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "short" }));
 
 /** Première visite : rien n'est connecté tant qu'un nom n'est pas choisi. */
 function Welcome({ status }: { status: FriendsStatus }) {
@@ -36,16 +34,16 @@ function Welcome({ status }: { status: FriendsStatus }) {
     <Glass>
       <div className="fr-welcome">
         <MessagesSquare size={34} />
-        <h2>Discuter avec un ami qui a Pulse</h2>
-        <p>Vous vous ajoutez avec un code. Vos messages arrivent dans son Pulse, et l'attendent s'il est absent.</p>
+        <h2>Relier deux Pulse</h2>
+        <p>Laissez un message à l'autre personne : il s'affiche en haut de son Pulse, tout de suite ou dès qu'elle l'ouvrira.</p>
         <ul>
           <li><Lock size={14} /> Les messages sont chiffrés entre vos deux PC : le serveur ne peut pas les lire.</li>
-          <li><Users size={14} /> Aucun inconnu ne peut vous écrire : il faut un code, puis votre accord.</li>
+          <li><Users size={14} /> Vous êtes deux, et personne d'autre ne peut vous écrire.</li>
           <li><Check size={14} /> Vos finances, votre agenda et votre PC ne sont jamais partagés.</li>
         </ul>
         {status.available ? (
           <form className="row" onSubmit={(e) => { e.preventDefault(); if (name.trim()) go(); }}>
-            <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={30} placeholder="Votre nom" aria-label="Le nom que verront vos amis" />
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={30} placeholder="Votre nom" aria-label="Le nom que verra l'autre personne" />
             <button className="btn primary" disabled={!name.trim() || busy}>{busy ? "Un instant…" : "Commencer"}</button>
           </form>
         ) : (
@@ -56,57 +54,51 @@ function Welcome({ status }: { status: FriendsStatus }) {
   );
 }
 
-function AddFriend({ open, onClose, status }: { open: boolean; onClose: () => void; status: FriendsStatus }) {
+/** Un code à donner d'un côté, à taper de l'autre. */
+function Pair({ status }: { status: FriendsStatus }) {
   const { fail, toast } = useApp();
-  const [tab, setTab] = useState<"give" | "enter">("give");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
+  const mine = status.invites[0]?.code;
   const run = async (job: () => Promise<unknown>) => {
     setBusy(true);
     await job().catch(fail);
     setBusy(false);
   };
-  const copy = async (c: string) => {
+  const copy = async () => {
     try {
-      await navigator.clipboard.writeText(c);
+      await navigator.clipboard.writeText(mine);
       toast("Code copié", "ok");
     } catch {
       toast("Sélectionnez le code, puis Ctrl + C", "info");
     }
   };
-  const join = () =>
-    run(async () => {
-      const name = await invoke<string>("friends_join", { code });
-      setCode("");
-      toast(`${name} doit maintenant confirmer`, "ok");
-      onClose();
-    });
   return (
-    <Modal open={open} onClose={onClose} title="Ajouter un ami" width={460}>
-      <Seg value={tab} onChange={setTab} options={[{ value: "give", label: "Donner un code" }, { value: "enter", label: "J'ai un code" }]} />
-      {tab === "give" ? (
+    <div className="fr-pair">
+      <Glass>
         <div className="fr-codes">
-          <p className="muted">Envoyez ce code à votre ami, comme vous voulez. Il sert une seule fois, pendant 24 heures.</p>
-          {status.invites.map((i) => (
-            <div key={i.code} className="fr-code">
-              <span className="num">{i.code}</span>
-              <button className="btn sm" onClick={() => copy(i.code)}><Copy size={13} /> Copier</button>
-              <button className="btn ghost sm icon-btn" aria-label="Annuler ce code" disabled={busy} onClick={() => run(() => invoke("friends_uninvite", { code: i.code }))}><X size={14} /></button>
+          <h3>Sur un des deux PC</h3>
+          <p className="muted">Créez un code et envoyez-le à l'autre personne. Il sert une seule fois, pendant 24 heures.</p>
+          {mine ? (
+            <div className="fr-code">
+              <span className="num">{mine}</span>
+              <button className="btn sm" onClick={copy}><Copy size={13} /> Copier</button>
+              <button className="btn ghost sm icon-btn" aria-label="Annuler ce code" disabled={busy} onClick={() => run(() => invoke("friends_uninvite", { code: mine }))}><X size={14} /></button>
             </div>
-          ))}
-          <button className={`btn ${status.invites.length ? "" : "primary"}`} disabled={busy || !status.online} onClick={() => run(() => invoke("friends_invite"))}>
-            {status.invites.length ? "Créer un autre code" : "Créer un code"}
-          </button>
+          ) : (
+            <button className="btn primary" disabled={busy || !status.online} onClick={() => run(() => invoke("friends_invite"))}>Créer un code</button>
+          )}
         </div>
-      ) : (
-        <form className="fr-codes" onSubmit={(e) => { e.preventDefault(); if (code.trim()) join(); }}>
-          <p className="muted">Tapez ou collez le code que votre ami vous a donné. Il devra ensuite confirmer.</p>
-          <input className="input num" autoFocus autoComplete="off" spellCheck={false} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="ABCD-EFGH-JKMN-PQRS" aria-label="Code de votre ami" />
-          <button className="btn primary" disabled={busy || !code.trim() || !status.online}>{busy ? "Vérification…" : "Ajouter"}</button>
+      </Glass>
+      <Glass delay={0.04}>
+        <form className="fr-codes" onSubmit={(e) => { e.preventDefault(); if (code.trim()) run(() => invoke("friends_join", { code })); }}>
+          <h3>Sur l'autre PC</h3>
+          <p className="muted">Tapez ou collez le code reçu. Le premier PC devra ensuite confirmer.</p>
+          <input className="input num" autoComplete="off" spellCheck={false} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="ABCD-EFGH-JKMN-PQRS" aria-label="Code reçu" />
+          <button className="btn primary" disabled={busy || !code.trim() || !status.online}>{busy ? "Vérification…" : "Relier"}</button>
         </form>
-      )}
-      {!status.online && <div className="faint" style={{ marginTop: 10, fontSize: "0.8rem" }}>Pas de connexion au serveur pour l'instant.</div>}
-    </Modal>
+      </Glass>
+    </div>
   );
 }
 
@@ -123,7 +115,7 @@ function Options({ open, onClose, status }: { open: boolean; onClose: () => void
     try {
       await invoke("friends_quit");
       await useFriends.getState().load();
-      toast("Amis et messages effacés", "ok");
+      toast("Messages arrêtés et effacés", "ok");
       onClose();
     } catch (e) {
       fail(e);
@@ -131,10 +123,10 @@ function Options({ open, onClose, status }: { open: boolean; onClose: () => void
   };
   return (
     <>
-      <Modal open={open && !quit} onClose={onClose} title="Réglages des amis" width={460}>
+      <Modal open={open && !quit} onClose={onClose} title="Réglages des messages" width={460}>
         <div className="field">
           <label htmlFor="fr-name">Votre nom</label>
-          <form className="row" onSubmit={(e) => { e.preventDefault(); if (name.trim()) save(name, status.config.aloud).then(() => toast("Vos amis le verront avec votre prochain message", "ok")); }}>
+          <form className="row" onSubmit={(e) => { e.preventDefault(); if (name.trim()) save(name, status.config.aloud).then(() => toast("Il sera visible avec votre prochain message", "ok")); }}>
             <input id="fr-name" className="input" style={{ flex: 1 }} value={name} maxLength={30} onChange={(e) => setName(e.target.value)} />
             <button className="btn" disabled={!name.trim() || name.trim() === status.config.name}>Changer</button>
           </form>
@@ -142,13 +134,13 @@ function Options({ open, onClose, status }: { open: boolean; onClose: () => void
         <div className="row" style={{ justifyContent: "space-between", gap: 14, margin: "1rem 0" }}>
           <div>
             <div style={{ fontWeight: 540 }}>Jarvis peut lire mes messages à voix haute</div>
-            <div className="faint" style={{ fontSize: "0.78rem", lineHeight: 1.45, marginTop: 2 }}>Leur texte part alors chez ElevenLabs. Sinon, il dit seulement combien vous en avez, et de qui.</div>
+            <div className="faint" style={{ fontSize: "0.78rem", lineHeight: 1.45, marginTop: 2 }}>Leur texte part alors chez ElevenLabs. Sinon, il dit seulement combien vous en avez.</div>
           </div>
           <Switch on={status.config.aloud} onChange={(v) => save(status.config.name, v)} label="Lire les messages à voix haute" />
         </div>
-        <button className="btn danger" onClick={() => setQuit(true)}>Quitter et tout effacer</button>
+        <button className="btn danger" onClick={() => setQuit(true)}>Arrêter et tout effacer</button>
       </Modal>
-      <Confirm open={quit} text="Effacer vos amis, vos conversations et votre identité, ici et sur le serveur ? Vos amis devront vous rajouter." onCancel={() => setQuit(false)} onConfirm={leave} />
+      <Confirm open={quit} text="Effacer la conversation et délier les deux Pulse, ici et sur le serveur ? Il faudra un nouveau code pour les relier." onCancel={() => setQuit(false)} onConfirm={leave} />
     </>
   );
 }
@@ -219,19 +211,19 @@ function Talk({ friend }: { friend: Friend }) {
       <div className="fr-head">
         <span className="fr-face">{friend.name.charAt(0).toUpperCase()}</span>
         <strong className="ellipsis">{friend.name}</strong>
-        <button className="btn ghost sm" onClick={() => setRemove(true)}>{friend.state === "gone" ? "Effacer" : "Retirer"}</button>
+        {friend.state !== "asking" && <button className="btn ghost sm" onClick={() => setRemove(true)}>{friend.state === "gone" ? "Effacer et relier à nouveau" : friend.state === "friend" ? "Délier" : "Annuler"}</button>}
       </div>
       <div className="fr-messages" ref={box}>
         {friend.state === "asking" && (
           <div className="fr-ask">
-            <div><strong>{friend.name}</strong> a utilisé votre code et veut vous ajouter.</div>
+            <div><strong>{friend.name}</strong> a tapé votre code et veut relier son Pulse au vôtre.</div>
             <div className="row">
               <button className="btn sm" onClick={() => answer(false)}>Refuser</button>
               <button className="btn sm primary" onClick={() => answer(true)}><Check size={13} /> Accepter</button>
             </div>
           </div>
         )}
-        {friend.state === "waiting" && <div className="fr-note">{friend.name} doit confirmer votre demande dans son Pulse.</div>}
+        {friend.state === "waiting" && <div className="fr-note">{friend.name} doit maintenant confirmer dans son Pulse.</div>}
         {friend.state === "friend" && list?.length === 0 && <div className="fr-note"><Lock size={13} /> Seuls {friend.name} et vous pouvez lire ces messages.</div>}
         {list?.map((m, i) => {
           const before = list[i - 1];
@@ -250,7 +242,7 @@ function Talk({ friend }: { friend: Friend }) {
             </div>
           );
         })}
-        {friend.state === "gone" && <div className="fr-note">Vous n'êtes plus amis. Un nouveau code permet de vous rajouter.</div>}
+        {friend.state === "gone" && <div className="fr-note">Vos deux Pulse ne sont plus reliés.</div>}
       </div>
       {friend.state === "friend" && (
         <form className="fr-write" onSubmit={(e) => { e.preventDefault(); send(); }}>
@@ -275,11 +267,10 @@ function Talk({ friend }: { friend: Friend }) {
       )}
       <Confirm
         open={remove}
-        text={friend.state === "gone" ? `Effacer la conversation avec ${friend.name} ?` : `Retirer ${friend.name} de vos amis ? La conversation sera effacée de ce PC.`}
+        text={friend.state === "gone" ? `Effacer la conversation avec ${friend.name} ?` : `Délier votre Pulse de celui de ${friend.name} ? La conversation sera effacée de ce PC.`}
         onCancel={() => setRemove(false)}
         onConfirm={() => {
           setRemove(false);
-          useFriends.getState().setOpen(null);
           invoke("friends_remove", { id: friend.id }).catch(fail);
         }}
       />
@@ -287,66 +278,33 @@ function Talk({ friend }: { friend: Friend }) {
   );
 }
 
-const preview = (f: Friend) => (f.state === "asking" ? "Veut vous ajouter" : f.state === "waiting" ? "En attente de sa confirmation" : f.last ? `${f.lastMine ? "Vous : " : ""}${f.last}` : f.state === "gone" ? "Plus amis" : "Dites bonjour");
-
 export default function Friends() {
   const status = useFriends((s) => s.status);
-  const open = useFriends((s) => s.open);
-  const setOpen = useFriends((s) => s.setOpen);
-  const [adding, setAdding] = useState(false);
   const [options, setOptions] = useState(false);
   if (!status) return null;
   const on = status.config.enabled;
-  // Les demandes d'abord, puis la conversation la plus récente.
-  const friends = [...status.friends].sort((a, b) => Number(b.state === "asking") - Number(a.state === "asking") || b.at - a.at);
-  const current = friends.find((f) => f.id === open) ?? friends[0];
+  const other = person(status);
 
   return (
     <div>
       <div className="page-head">
         <div>
-          <h1>Amis</h1>
+          <h1>Messages</h1>
           <div className="sub">
-            {!on ? "Messages entre deux Pulse" : status.online ? <><i className="fr-dot on" /> Connecté</> : <><i className="fr-dot" /> Hors ligne : vos messages partiront dès que possible</>}
+            {!on ? "Entre vos deux Pulse" : status.online ? <><i className="fr-dot on" /> Connecté</> : <><i className="fr-dot" /> Hors ligne : vos messages partiront dès que possible</>}
           </div>
         </div>
-        {on && (
-          <div className="row">
-            <button className="btn icon-btn" onClick={() => setOptions(true)} aria-label="Réglages des amis"><Settings2 size={16} /></button>
-            <button className="btn primary" onClick={() => setAdding(true)}><UserPlus size={15} /> Ajouter un ami</button>
-          </div>
-        )}
+        {on && <button className="btn icon-btn" onClick={() => setOptions(true)} aria-label="Réglages des messages"><Settings2 size={16} /></button>}
       </div>
       {!on ? (
         <Welcome status={status} />
-      ) : friends.length === 0 ? (
+      ) : other ? (
         <Glass>
-          <Empty icon={<Users size={24} />} title="Pas encore d'ami" action={<button className="btn primary" onClick={() => setAdding(true)}><UserPlus size={15} /> Ajouter un ami</button>}>
-            Donnez-lui un code, ou tapez le sien. Il lui faut Pulse, version 1.3 ou plus.
-          </Empty>
+          <div className="fr-talk"><Talk key={other.id} friend={other} /></div>
         </Glass>
       ) : (
-        <div className="fr-grid">
-          <Glass>
-            <div className="fr-list">
-              {friends.map((f) => (
-                <button key={f.id} className={current?.id === f.id ? "on" : ""} onClick={() => setOpen(f.id)}>
-                  <span className={`fr-face ${f.state === "gone" ? "off" : ""}`}>{f.name.charAt(0).toUpperCase()}</span>
-                  <span className="fr-who">
-                    <span className="row"><strong className="ellipsis">{f.name}</strong><span className="faint num">{brief(f.at)}</span></span>
-                    <span className="faint ellipsis">{preview(f)}</span>
-                  </span>
-                  {(f.unread > 0 || f.state === "asking") && <span className="nav-badge num">{f.unread || "!"}</span>}
-                </button>
-              ))}
-            </div>
-          </Glass>
-          <Glass delay={0.04}>
-            <div className="fr-talk">{current && <Talk key={current.id} friend={current} />}</div>
-          </Glass>
-        </div>
+        <Pair status={status} />
       )}
-      <AddFriend open={adding} onClose={() => setAdding(false)} status={status} />
       <Options open={options} onClose={() => setOptions(false)} status={status} />
     </div>
   );

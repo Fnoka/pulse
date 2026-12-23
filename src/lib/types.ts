@@ -343,7 +343,7 @@ export interface LauncherStatus {
 export interface Friend {
   id: string;
   name: string;
-  /** waiting : il doit confirmer · asking : à moi de confirmer · gone : plus amis */
+  /** waiting : il doit confirmer · asking : à moi de confirmer · gone : plus reliés */
   state: "waiting" | "asking" | "friend" | "gone";
   last: string | null;
   lastMine: boolean;
@@ -356,6 +356,7 @@ export interface FriendMessage {
   text: string;
   at: number;
   state: "waiting" | "sent" | "delivered" | "failed";
+  seen: boolean;
 }
 export interface FriendsStatus {
   config: { enabled: boolean; name: string; aloud: boolean };

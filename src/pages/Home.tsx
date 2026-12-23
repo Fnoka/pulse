@@ -2,7 +2,7 @@ import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type D
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { motion } from "framer-motion";
-import { ArrowRight, CalendarDays, Check, Cpu, Eye, EyeOff, GripVertical, Landmark, LayoutGrid, MessagesSquare, Music2, PiggyBank, Receipt, TrendingUp } from "lucide-react";
+import { ArrowRight, CalendarDays, Check, Cpu, Eye, EyeOff, GripVertical, Landmark, LayoutGrid, Music2, PiggyBank, Receipt, TrendingUp } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { Sparkline } from "../components/charts";
@@ -12,7 +12,6 @@ import { AnimatedNumber, Delta, Tip } from "../components/ui";
 import { useFinanceSummary, useNow, useShopifyReport, useShopifyStatus, useUpcoming } from "../hooks/data";
 import { dailyQuote, eventColor } from "../lib/catalog";
 import { capitalize, delta, money, parseLocal } from "../lib/format";
-import { newsLine, useFriends } from "../lib/friends";
 import { useApp, useLive, type HistoryPoint, type WidgetId } from "../lib/store";
 
 const WIDGET_META: Record<WidgetId, { label: string; wide?: boolean; tall?: boolean }> = {
@@ -331,18 +330,6 @@ function SortableWidget({ id, index, edit, visible, onToggle }: { id: WidgetId; 
   );
 }
 
-/** Message d'un ami ou demande à confirmer : visible dès l'ouverture de Pulse. */
-function News() {
-  const line = useFriends((s) => newsLine(s.status));
-  const setPage = useApp((s) => s.setPage);
-  if (!line) return null;
-  return (
-    <button className="news-bar" onClick={() => setPage("friends")}>
-      <MessagesSquare size={17} /> <span>{line}</span> <ArrowRight size={16} />
-    </button>
-  );
-}
-
 export default function Home() {
   const widgets = useApp((s) => s.ui.widgets);
   const updateUi = useApp((s) => s.updateUi);
@@ -360,7 +347,6 @@ export default function Home() {
   return (
     <div>
       <Hero />
-      <News />
       <div className="row" style={{ justifyContent: "space-between", marginBottom: "0.9rem" }}>
         <div className="muted" style={{ fontSize: "0.82rem", fontWeight: 550, letterSpacing: "0.04em", textTransform: "uppercase" }}>
           Vue d'ensemble

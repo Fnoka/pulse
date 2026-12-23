@@ -20,7 +20,7 @@ interface Exchange {
 const IDEAS = ["L'actu de mes stats", "Combien en restaurants ce mois-ci ?", "Qu'est-ce que j'ai demain ?"];
 const GAME_IDEAS = ["Derniers buffs et nerfs", "État du PC", "L'actu de mes stats"];
 
-/** Bloc des messages d'amis, écrit par Pulse. */
+/** Bloc des messages reçus, écrit par Pulse. */
 const MESSAGES = "Messages non lus";
 
 function Data({ block }: { block: JarvisBlock }) {
@@ -103,7 +103,7 @@ function Reply({ x, last, onClaude, onConfirm, onDrop, onUndo }: { x: Exchange; 
   );
 }
 
-/** Réponse à un ordre, et non à une question : Claude n'a rien à y ajouter. Les messages d'amis ne le regardent pas. */
+/** Réponse à un ordre, et non à une question : Claude n'a rien à y ajouter. Les messages reçus ne le regardent pas. */
 const isAction = (a?: JarvisAnswer) => !!a && a.by === "pulse" && !a.suggest && (a.blocks.length === 0 || a.blocks[0].title === MESSAGES);
 
 /** Barres qui suivent le niveau du micro. */

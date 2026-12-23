@@ -50,7 +50,7 @@ pub enum Request {
     Open { name: String, web: bool },
     /// Recherche sur internet, ou sur YouTube.
     Search { what: String, youtube: bool },
-    /// Message à un ami.
+    /// Message à l'autre Pulse.
     Tell { to: String, text: String },
     Undo,
 }
@@ -684,17 +684,39 @@ fn launch(q: &str, p: &str) -> Option<Request> {
     Some(Request::Open { name, web: site })
 }
 
-/// « Envoie à Sam : j'arrive », « dis à Sam que j'arrive », « écris un message à Sam j'arrive ».
+/// Destinataire quand aucun nom n'est donné : il n'y a qu'une personne possible.
+pub const THEM: &str = "lui";
+
+/// « Envoie à Sam : j'arrive », « laisse-lui un message : bonne nuit », « dis à Sam que j'arrive ».
 fn tell(q: &str) -> Option<Request> {
-    re!(TELL, r"(?i)^\s*(?:ok\s+)?(?:jarvis\s*,?\s+)?(?:(?:est-ce que\s+)?tu peux\s+|peux-tu\s+|je veux\s+|je voudrais\s+)?(?:envoie[sz]?|envoyer|envoi|écri[st]|ecri[st]|écrire|ecrire|di[st]|dire|réponds?|reponds?|répondre|repondre|préviens|previens|prévenir|prevenir)(?:-lui)?\s+(?:(?:un|le|ce)\s+(?:petit\s+)?(?:message|mot|texto|sms)\s+)?(?:à|a|au|aux|pour)?\s*(.+)$");
-    re!(SPLIT, r"(?i)\s*(?::|»|,)\s*|\s+(?:que|qu['’])\s*|\s+(?:un message|le message|ce message)\s*:?\s*");
-    let rest = TELL.captures(q.trim())?.get(1)?.as_str().trim().to_string();
-    let m = SPLIT.find(&rest)?;
-    let (to, text) = (rest[..m.start()].trim(), rest[m.end()..].trim());
-    let text = text.trim_matches(|c: char| matches!(c, '«' | '»' | '"' | '“' | '”' | ' ')).trim();
+    // 1 : « lui » avant · 2 : verbe · 3 : « lui » après · 4 : « un message » · 5 : « à » · 6 : la suite
+    re!(TELL, r"(?i)^\s*(?:ok\s+)?(?:jarvis\s*,?\s+)?(?:(?:est-ce que\s+)?tu peux\s+|peux-tu\s+|je veux\s+|je voudrais\s+)?(lui\s+)?(envoie[sz]?|envoyer|envoi|laisse[sz]?|laisser|écri[st]|ecri[st]|écrire|ecrire|di[st]|dire|réponds?|reponds?|répondre|repondre|préviens|previens|prévenir|prevenir)(?:[-\s](lui)\b)?\s*((?:un|le|ce)\s+(?:petit\s+)?(?:message|mot|texto|sms)\b\s*)?((?:à|a|au|aux|pour)\s+)?(.+)$");
+    re!(SPLIT, r"(?i)\s*(?::|»|,)\s*|(?:^|\s+)(?:que\s+|qu['’]\s*)|\s+(?:un message|le message|ce message)\s*:?\s*");
+    re!(LATER, r"(?i)^(?:demain|ce soir|son réveil|plus tard|quand)\b.*$|\s+pour\s+.*$");
+    let c = TELL.captures(q.trim())?;
+    let (them, noun, to_whom) = (c.get(1).or(c.get(3)).is_some(), c.get(4).is_some(), c.get(5).is_some());
+    let verb = norm(&c[2]);
+    // « Laisse la musique, … » n'est pas un message.
+    if !(them || noun || (to_whom && !verb.starts_with("laiss")) || verb.starts_with("prev")) {
+        return None;
+    }
+    let rest = c[6].trim();
+    re!(EMPTY, r"(?i)^-|^(?:un|le|ce)\s+(?:petit\s+)?(?:message|mot|texto|sms)$");
+    if EMPTY.is_match(rest) {
+        return None;
+    }
+    let (to, text) = match SPLIT.find(rest) {
+        Some(m) if !them || rest[..m.start()].trim().is_empty() || (to_whom && LATER.is_match(rest[..m.start()].trim())) => (rest[..m.start()].trim(), &rest[m.end()..]),
+        // « dis-lui bonne nuit », « dis-lui bonne nuit, à demain »
+        _ if them && !to_whom => ("", rest),
+        _ => return None,
+    };
+    let text = text.trim_matches(|c: char| matches!(c, '«' | '»' | '"' | '“' | '”') || c.is_whitespace());
+    let to = LATER.replace(to, "").trim().to_string();
+    let to = if to.is_empty() && (them || noun) { THEM.to_string() } else { to };
     // Un prénom, pas une phrase ; et jamais « dis-moi que… ».
-    let ok = !to.is_empty() && to.split_whitespace().count() <= 3 && !["moi", "lui", "nous", "toi", "vous"].contains(&norm(to).as_str());
-    (ok && !text.is_empty()).then(|| Request::Tell { to: to.into(), text: text.into() })
+    let ok = !to.is_empty() && to.split_whitespace().count() <= 3 && !["moi", "nous", "toi", "vous"].contains(&norm(&to).split(' ').next().unwrap_or(""));
+    (ok && !text.is_empty()).then(|| Request::Tell { to, text: text.into() })
 }
 
 /// « J'ai des messages ? », « quoi de neuf côté messages ». Lu par Pulse, jamais donné à l'IA.
@@ -1045,11 +1067,21 @@ mod tests {
             ("tu peux écrire à Sam que c'est bon", "Sam", "c'est bon"),
             ("Préviens Sam que je suis en retard, désolé", "Sam", "je suis en retard, désolé"),
             ("réponds à Sam : ouais, mets la musique", "Sam", "ouais, mets la musique"),
+            // Il n'y a qu'une personne : son nom est facultatif.
+            ("laisse un message à Sam pour demain : bonne nuit, à demain", "Sam", "bonne nuit, à demain"),
+            ("laisse-lui un message : pense à la commande", "lui", "pense à la commande"),
+            ("envoie-lui un message pour demain matin : bien dormi ?", "lui", "bien dormi ?"),
+            ("laisse un message pour demain : le colis est arrivé", "lui", "le colis est arrivé"),
+            ("envoie un message : je vais dormir", "lui", "je vais dormir"),
+            ("dis-lui que j'arrive", "lui", "j'arrive"),
+            ("tu peux lui dire que j'arrive", "lui", "j'arrive"),
+            ("dis-lui bonne nuit, à demain", "lui", "bonne nuit, à demain"),
+            ("Jarvis, réponds-lui : d'accord", "lui", "d'accord"),
         ] {
             assert_eq!(p(q), Some(Request::Tell { to: to.into(), text: text.into() }), "{q}");
         }
         // Pas des messages : une question, une remarque, un ordre ordinaire.
-        for q in ["dis-moi que tout va bien", "dis-moi combien j'ai dépensé", "envoie Discord", "écris-moi un poème", "dis bonjour"] {
+        for q in ["dis-moi que tout va bien", "dis-moi combien j'ai dépensé", "envoie Discord", "écris-moi un poème", "dis bonjour", "laisse la musique, baisse le son", "laisse tomber", "envoie un message", "envoie-lui un message", "préviens-moi demain, j'ai rendez-vous", "écris une note pour demain : pain"] {
             assert!(!matches!(p(q), Some(Request::Tell { .. })), "{q}");
         }
         for q in ["J'ai des messages ?", "lis mes messages", "nouveaux messages", "est-ce que j'ai reçu un message", "Messages ?"] {

@@ -1,4 +1,4 @@
-//! Amis, conversations et envois en attente, dans la base de ce PC.
+//! La personne reliée, la conversation et les envois en attente, dans la base de ce PC.
 use super::crypto::{Card, Letter};
 use crate::{db::Db, error::AppResult};
 use rusqlite::{params, OptionalExtension, Row};
@@ -29,6 +29,7 @@ pub struct Message {
     pub text: String,
     pub at: i64,
     pub state: String,
+    pub seen: bool,
 }
 
 fn friend(r: &Row) -> rusqlite::Result<Friend> {
@@ -47,6 +48,11 @@ pub fn all(db: &Db) -> AppResult<Vec<Friend>> {
 
 pub fn get(db: &Db, id: &str) -> AppResult<Option<Friend>> {
     Ok(db.0.lock().query_row(&format!("{FRIEND} WHERE f.id = ?1"), params![id], friend).optional()?)
+}
+
+/// La personne reliée à ce Pulse, ou en train de l'être. Il n'y en a qu'une.
+pub fn person(db: &Db) -> AppResult<Option<Friend>> {
+    Ok(all(db)?.into_iter().find(|f| f.state != "gone"))
 }
 
 /// Ajoute la personne, ou met à jour sa carte. La clé d'un ami confirmé ne change jamais en silence.
@@ -88,8 +94,8 @@ pub fn end(db: &Db, id: &str) -> AppResult<()> {
 
 pub fn messages(db: &Db, id: &str) -> AppResult<Vec<Message>> {
     let c = db.0.lock();
-    let mut st = c.prepare("SELECT id, mine, text, at, state FROM (SELECT rowid AS n, * FROM friend_messages WHERE friend = ?1 ORDER BY at DESC, rowid DESC LIMIT 300) ORDER BY at, n")?;
-    let v = st.query_map(params![id], |r| Ok(Message { id: r.get(0)?, mine: r.get(1)?, text: r.get(2)?, at: r.get(3)?, state: r.get(4)? }))?.collect::<Result<_, _>>()?;
+    let mut st = c.prepare("SELECT id, mine, text, at, state, seen FROM (SELECT rowid AS n, * FROM friend_messages WHERE friend = ?1 ORDER BY at DESC, rowid DESC LIMIT 300) ORDER BY at, n")?;
+    let v = st.query_map(params![id], |r| Ok(Message { id: r.get(0)?, mine: r.get(1)?, text: r.get(2)?, at: r.get(3)?, state: r.get(4)?, seen: r.get(5)? }))?.collect::<Result<_, _>>()?;
     Ok(v)
 }
 
@@ -175,11 +181,14 @@ mod tests {
         assert_eq!(get(&db, &sam.id()).unwrap().unwrap().name, "Sam le grand");
         set_state(&db, &sam.id(), "friend").unwrap();
         // Une autre carte ne remplace pas la clé d'un ami confirmé.
-        put(&db, &Identity::new().card("Pirate"), "asking", 11).unwrap();
+        let pirate = Identity::new();
+        put(&db, &pirate.card("Pirate"), "asking", 11).unwrap();
+        erase(&db, &pirate.id()).unwrap();
         let mut fake = card.clone();
         fake.key = "autre".into();
         put(&db, &fake, "asking", 11).unwrap();
         assert_eq!(get(&db, &sam.id()).unwrap().unwrap().key, card.key);
+        assert!(person(&db).unwrap().is_some());
 
         let l = |id: &str, from: &str, to: &str, text: &str, at| Letter { id: id.into(), from: from.into(), to: to.into(), name: String::new(), text: text.into(), at };
         write(&db, &l("m1", &me.id(), &sam.id(), "Salut", 20)).unwrap();
@@ -204,6 +213,8 @@ mod tests {
         end(&db, &sam.id()).unwrap();
         assert!(next_out(&db).unwrap().is_none());
         assert_eq!(messages(&db, &sam.id()).unwrap()[2].state, "failed");
+        // Déliés : la place est libre pour quelqu'un d'autre.
+        assert!(person(&db).unwrap().is_none());
         invite(&db, "l", "CODE", 100).unwrap();
         assert_eq!((invites(&db, 50).unwrap().len(), invites(&db, 101).unwrap().len()), (1, 0));
         wipe(&db).unwrap();

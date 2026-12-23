@@ -2,6 +2,7 @@ import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { lazy, Suspense, useEffect } from "react";
 import { Sidebar, TitleBar } from "./components/Shell";
 import { Splash, useIntro } from "./components/Splash";
+import { MessageNotice } from "./components/MessageNotice";
 import { Toasts } from "./components/ui";
 import { UpdateToast } from "./components/UpdateToast";
 import { notify } from "./hooks/data";
@@ -122,6 +123,7 @@ export default function App() {
           </main>
         </div>
       )}
+      {shown && <MessageNotice />}
       <Toasts />
       <UpdateToast />
       <Splash {...intro} />

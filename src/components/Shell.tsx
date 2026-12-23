@@ -13,7 +13,7 @@ export const PAGES: Record<PageId, { label: string; icon: LucideIcon }> = {
   business: { label: "Business", icon: Briefcase },
   finances: { label: "Finances", icon: Wallet },
   agenda: { label: "Agenda", icon: CalendarDays },
-  friends: { label: "Amis", icon: MessagesSquare },
+  friends: { label: "Messages", icon: MessagesSquare },
   pc: { label: "PC", icon: Cpu },
   media: { label: "Média", icon: Music2 },
   settings: { label: "Paramètres", icon: Settings },

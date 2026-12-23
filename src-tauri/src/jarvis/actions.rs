@@ -1,7 +1,7 @@
 //! Actions de Jarvis. Une phrase comprise devient une fiche (`Plan`) qui décrit exactement ce qui
 //! va changer. Les données ne sont écrites qu'après validation ; chaque action garde de quoi
 //! revenir en arrière. L'IA ne passe jamais par ici : elle ne peut ni valider ni exécuter.
-use super::command::{MediaAsk, Request, Target};
+use super::command::{MediaAsk, Request, Target, THEM};
 use super::facts::{date as short_date, hour, money, near, Line};
 use super::intent;
 use super::tools::{capital, shorten};
@@ -37,7 +37,7 @@ pub enum Op {
     Page(&'static str),
     Open(launcher::Entry),
     Browse(launcher::Page),
-    /// Message à un ami : (identifiant, nom, texte).
+    /// Message à l'autre Pulse : (identifiant, nom, texte).
     Tell(String, String, String),
 }
 
@@ -417,24 +417,18 @@ pub fn resolve(app: &AppHandle, r: &Request) -> Option<Prepared> {
     match r {
         Request::Search { what, youtube } => Some(Prepared::one("", browse(launcher::lookup(what, *youtube)))),
         Request::Tell { to, text } => {
-            if !friends::is_on(app) {
-                return Some(Prepared::say("Vous n'avez pas encore d'amis ici. Ça se passe dans la page Amis."));
-            }
-            let found = friends::named(app, to).unwrap_or_default();
-            let mut plans: Vec<Plan> = found
-                .into_iter()
-                .take(CHOICES)
-                .map(|(id, name)| {
-                    // La phrase dite ne contient pas le message : il ne part pas chez ElevenLabs.
-                    let said = format!("Un message pour {name}.");
-                    told(plan(name.clone(), vec![line("À", name.clone()), line("Message", format!("« {} »", shorten(text, 300)))], "Envoyer", Op::Tell(id, name, text.clone())), said, "J'envoie ?")
-                })
-                .collect();
-            Some(match plans.len() {
-                0 => Prepared::say(format!("Je n'ai pas d'ami qui s'appelle {to}.")),
-                1 => Prepared::ask(plans.remove(0)),
-                _ => Prepared { plans, exclusive: true, say: "J'en vois plusieurs. Lequel ?".into() },
-            })
+            let Some((id, name)) = friends::partner(app) else {
+                return Some(Prepared::say(friends::UNLINKED));
+            };
+            // La phrase dite ne contient pas le message : il ne part pas chez ElevenLabs.
+            let (said, ask) = if to == THEM || friends::same_name(&name, to) {
+                (format!("Un message pour {name}."), "J'envoie ?")
+            } else {
+                (format!("Je ne connais que {name} ici."), "Je lui envoie ?")
+            };
+            let text = capital(text);
+            let lines = vec![line("À", name.clone()), line("Message", format!("« {} »", shorten(&text, 300)))];
+            Some(Prepared::ask(told(plan(name.clone(), lines, "Envoyer", Op::Tell(id, name, text)), said, ask)))
         }
         Request::Open { name, web } => {
             let mine = launcher::config(&app.state::<Db>()).sites;

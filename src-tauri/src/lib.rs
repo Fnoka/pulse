@@ -268,6 +268,7 @@ pub fn run() {
             friends::friends_answer,
             friends::friends_remove,
             friends::friends_messages,
+            friends::friends_read,
             friends::friends_send,
             friends::friends_viewing,
             friends::friends_quit,

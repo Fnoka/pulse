@@ -15,7 +15,7 @@ Application de bureau native : activité Shopify, finances personnelles, agenda,
 
 ```
 src/                    interface React
-  pages/                Home, Business, Finances, Agenda, Friends, PC, Media, Settings
+  pages/                Home, Business, Finances, Agenda, Friends (Messages), PC, Media, Settings
   components/           verre, graphiques, contrôles, lecteur
   lib/                  IPC, état global, formats, catalogues, démo (signalée)
 src-tauri/src/
@@ -26,7 +26,7 @@ src-tauri/src/
   shopify.rs            client credentials / jeton, GraphQL Admin, ShopifyQL, repli commandes
   jarvis/               assistant : consultations, contrôle des chiffres, Ollama, Steam, barre
   apps.rs, games.rs     applications gourmandes, mode jeu (desktop.rs : fenêtres Windows)
-  friends/              amis : chiffrement, conversations, connexion au relais
+  friends/              messages : chiffrement, conversation, connexion au relais
   launcher.rs           ouverture d'applications, de jeux et de sites
   system/               sysinfo + PDH/DXGI/D3DKMT (win.rs)
   media/                GlobalSystemMediaTransportControls + Core Audio (win.rs)
@@ -99,13 +99,13 @@ Top 5 par processeur, mémoire ou carte graphique, regroupé par application (me
 - **Applications, jeux et sites** : menu Démarrer, bibliothèques Steam, sites connus ou ajoutés dans les réglages, sinon une recherche. Navigateur au choix. Seuls des éléments trouvés sur le PC sont lancés, jamais une commande dictée.
 - **Accord vocal exclu** : un envoi à Claude demande toujours un clic.
 
-### Amis et messages
-Désactivé tant qu'un nom n'est pas choisi dans la page Amis.
-- **Ajout** : l'un crée un code de 80 bits (24 h, une seule fois), l'autre le tape, le premier confirme. Les clés publiques s'échangent chiffrées avec ce code ; le relais n'en voit que l'empreinte.
-- **Messages** : chiffrés de bout en bout (X25519, XChaCha20-Poly1305), sans confidentialité persistante : une clé volée permettrait de relire les anciens messages interceptés. Clés privées dans le coffre-fort de Windows. Gardés 30 jours au plus par le relais pour un absent, effacés dès réception.
+### Messages entre deux Pulse
+Deux personnes, chacune son PC : on laisse un message, l'autre le voit en haut de son Pulse, tout de suite ou à la prochaine ouverture. Désactivé tant qu'un nom n'est pas choisi dans la page Messages.
+- **Relier** : l'un crée un code de 80 bits (24 h, une seule fois), l'autre le tape, le premier confirme. Un Pulse n'est relié qu'à un seul autre. Les clés publiques s'échangent chiffrées avec ce code ; le relais n'en voit que l'empreinte.
+- **Notification** : « Vous avez reçu un message » reste en haut jusqu'à la lecture. Si Pulse n'est pas devant, Windows prévient ; pendant une partie, rien, puis un résumé.
+- **Chiffrement** : de bout en bout (X25519, XChaCha20-Poly1305), sans confidentialité persistante : une clé volée permettrait de relire les anciens messages interceptés. Clés privées dans le coffre-fort de Windows. Gardés 30 jours au plus par le relais pour un absent, effacés dès réception.
 - **Ce que voit le relais** : des identifiants aléatoires, qui écrit à qui, quand, et la taille. Ni nom, ni texte.
-- **Jarvis** : « envoie à Sam : j'arrive » (avec validation), « j'ai des messages ? ». Le texte d'un ami n'est jamais donné à une IA ; il n'est lu à voix haute, donc envoyé à ElevenLabs, que si l'option est activée.
-- **Pendant une partie** : aucune notification, un résumé après.
+- **Jarvis** : « laisse-lui un message : bonne nuit », « envoie à Sam : j'arrive » (avec validation), « j'ai des messages ? ». Le texte reçu n'est jamais donné à une IA ; il n'est lu à voix haute, donc envoyé à ElevenLabs, que si l'option est activée.
 
 **Relais** (`serveur/`) : Cloudflare Workers et un Durable Object SQLite. `npm run essai` le teste sur le moteur de Cloudflare, en local (ou celui en ligne : `npm run essai -- pulse-relais.pulse-amis.workers.dev`) ; `npm run publier` le met en ligne. Son adresse est dans `src-tauri/src/friends/link.rs`.
 

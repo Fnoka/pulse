@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{protocol::WebSocketConfig, Message as Frame};
 
-/// Relais de Pulse (dossier `serveur`). Vide, la page Amis indique qu'il n'est pas ouvert.
+/// Relais de Pulse (dossier `serveur`). Vide, la page Messages indique qu'il n'est pas ouvert.
 const SERVER: &str = "wss://pulse-relais.pulse-amis.workers.dev/ws";
 
 const PING: Duration = Duration::from_secs(40);
@@ -37,7 +37,7 @@ pub struct Ask {
 
 pub async fn ask(app: &AppHandle, body: Value) -> AppResult<Value> {
     let (done, reply) = oneshot::channel();
-    let offline = || AppError::msg("Pas de connexion au serveur des amis. Réessayez dans un instant.");
+    let offline = || AppError::msg("Pas de connexion au serveur des messages. Réessayez dans un instant.");
     app.state::<FriendsState>().asks.lock().as_ref().ok_or_else(offline)?.send(Ask { body, done }).map_err(|_| offline())?;
     match tokio::time::timeout(REPLY, reply).await {
         Ok(Ok(Ok(v))) => Ok(v),
@@ -50,13 +50,13 @@ pub async fn ask(app: &AppHandle, body: Value) -> AppResult<Value> {
 fn explain(why: &str) -> String {
     match why {
         "code inconnu" => "Ce code n'existe pas, a expiré ou a déjà servi.".into(),
-        "votre propre code" => "C'est votre propre code : donnez-le à votre ami.".into(),
-        "déjà amis" => "Vous êtes déjà amis.".into(),
+        "votre propre code" => "C'est votre propre code : donnez-le à l'autre personne.".into(),
+        "déjà amis" => "Vos deux Pulse sont déjà reliés.".into(),
         "trop d'invitations en cours" => "Vous avez déjà cinq codes en attente. Supprimez-en un.".into(),
-        "trop d'amis" => "La liste d'amis est pleine.".into(),
+        "trop d'amis" => "Ce Pulse est déjà relié.".into(),
         "demande périmée" => "Cette demande n'est plus valable.".into(),
         "trop de demandes" => "Trop de demandes à la fois. Réessayez dans quelques secondes.".into(),
-        w => format!("Le serveur des amis a refusé : {w}."),
+        w => format!("Le serveur des messages a refusé : {w}."),
     }
 }
 
@@ -77,7 +77,7 @@ pub async fn run(app: AppHandle) {
             let _ = app.emit("friends://changed", ());
         }
         if let Err(e) = end {
-            log::info!("relais des amis : {e}");
+            log::info!("relais des messages : {e}");
         }
         fails = if began.elapsed() > Duration::from_secs(60) { 0 } else { (fails + 1).min(7) };
         // 3 s, 6 s, 12 s… jusqu'à cinq minutes ; un message à envoyer relance tout de suite.
@@ -213,7 +213,7 @@ fn settle(app: &AppHandle, friend: &str, body: &Value, ok: bool) -> AppResult<()
     Ok(())
 }
 
-/// Invitation reçue du relais : la carte ne s'ouvre qu'avec le code donné à cet ami.
+/// Invitation reçue du relais : la carte ne s'ouvre qu'avec le code donné à cette personne.
 pub fn card_for(db: &Db, lookup: &str) -> AppResult<Option<Code>> {
     Ok(store::invites(db, now())?.into_iter().find(|(l, ..)| l == lookup).and_then(|(_, c, _)| Code::parse(&c)))
 }

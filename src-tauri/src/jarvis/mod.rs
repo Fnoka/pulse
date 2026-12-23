@@ -643,10 +643,10 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
             None => {}
         }
     }
-    // Messages d'amis : lus par Pulse, jamais transmis à une IA.
+    // Messages reçus : lus par Pulse, jamais transmis à une IA.
     if command::asks_messages(question) {
-        if !friends::is_on(app) {
-            return Ok(Some(say("Vous n'avez pas encore d'amis ici. Ça se passe dans la page Amis.".into())));
+        if friends::partner(app).is_none() {
+            return Ok(Some(say(friends::UNLINKED.into())));
         }
         let (text, list, aloud) = friends::news(app)?;
         let mut b = Block::new("Messages non lus");
@@ -768,7 +768,7 @@ pub async fn jarvis_ask(app: AppHandle, question: String) -> AppResult<Option<An
         } => r?,
         _ = st.cancel.notified() => return Ok(None),
     };
-    // Ce qu'on écrit à un ami, et ce qu'il écrit, n'entre pas dans la mémoire relue par l'IA.
+    // Ce qu'on écrit à l'autre personne, et ce qu'elle écrit, n'entre pas dans la mémoire relue par l'IA.
     let private = command::asks_messages(&question) || command::parse(&question, Local::now().date_naive()).iter().any(|r| matches!(r, command::Request::Tell { .. }));
     if !private {
         remember(&st, Turn { question, answer: answer.text.clone(), calls, blocks: answer.blocks.clone() });

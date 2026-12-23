@@ -124,25 +124,24 @@ let games: GameSession[] = [
 ];
 let ignoredGames = 0;
 
+// ?sansamis : première visite · ?relier : pas encore relié · sinon, un message reçu dans la nuit.
 const frAgo = (min: number) => Date.now() - min * 60_000;
-const frOn = !new URLSearchParams(location.search).has("sansamis");
+const frIs = (k: string) => new URLSearchParams(location.search).has(k);
+const frNight = new Date(new Date().setHours(0, 0, 0, 0)).getTime() - 19 * 60_000;
 const fr: FriendsStatus = {
-  config: { enabled: frOn, name: "Léa", aloud: false }, available: true, online: true, invites: [],
-  friends: frOn ? [
-    { id: "s", name: "Sam", state: "friend", last: "On joue ce soir ?", lastMine: false, at: frAgo(3), unread: 2 },
-    { id: "n", name: "Noé", state: "asking", last: null, lastMine: false, at: frAgo(40), unread: 0 },
-    { id: "z", name: "Zoé", state: "waiting", last: null, lastMine: false, at: frAgo(2000), unread: 0 },
-  ] : [],
+  config: { enabled: !frIs("sansamis"), name: "Léa", aloud: false }, available: true, online: true, invites: [],
+  friends: frIs("sansamis") || frIs("relier") ? [] : [{ id: "s", name: "Sam", state: "friend", last: "Bonne nuit ! Le colis arrive demain matin, tu peux l'ouvrir sans moi.", lastMine: false, at: frNight, unread: 1 }],
 };
+const frMsg = (id: string, mine: boolean, text: string, at: number, seen = true): FriendMessage => ({ id, mine, text, at, state: "delivered", seen });
 const frTalk: Record<string, FriendMessage[]> = {
   s: [
-    { id: "1", mine: true, text: "Salut ! Tu as installé Pulse ?", at: frAgo(1500), state: "delivered" },
-    { id: "2", mine: false, text: "Oui, c'est bon 👌", at: frAgo(1490), state: "delivered" },
-    { id: "3", mine: true, text: "Parfait. Je te montre Jarvis demain, tu vas voir il est drôle quand il soupire sur mes dépenses.", at: frAgo(1488), state: "delivered" },
-    { id: "4", mine: false, text: "Haha", at: frAgo(4), state: "delivered" },
-    { id: "5", mine: false, text: "On joue ce soir ?", at: frAgo(3), state: "delivered" },
+    frMsg("1", true, "Salut ! C'est bon, tu as Pulse ?", frAgo(3000)),
+    frMsg("2", false, "Oui, installé 👌", frAgo(2990)),
+    frMsg("3", true, "Parfait. Je file dormir, laisse-moi un message si besoin.", frNight - 3_600_000),
+    frMsg("4", false, "Bonne nuit ! Le colis arrive demain matin, tu peux l'ouvrir sans moi.", frNight, false),
   ],
 };
+const frRead = (id: string) => { frTalk[id]?.forEach((m) => (m.seen = true)); fr.friends.forEach((f) => { if (f.id === id && f.unread) { f.unread = 0; tellFriends(); } }); };
 const tellFriends = () => (window as any).__emit?.("friends://changed", null);
 
 export async function previewInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -222,8 +221,9 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "friends_join": return "Sam" as T;
     case "friends_answer": fr.friends = fr.friends.flatMap((f) => (f.id !== a.id ? [f] : a.accept ? [{ ...f, state: "friend" as const }] : [])); tellFriends(); return null as T;
     case "friends_messages": return [...(frTalk[a.id] ?? [])] as T;
-    case "friends_viewing": fr.friends.forEach((f) => { if (f.id === a.id && f.unread) { f.unread = 0; tellFriends(); } }); return null as T;
-    case "friends_send": (frTalk[a.id] ??= []).push({ id: String(Date.now()), mine: true, text: a.text, at: Date.now(), state: "sent" }); tellFriends(); return null as T;
+    case "friends_read":
+    case "friends_viewing": if (a.id) frRead(a.id); return null as T;
+    case "friends_send": (frTalk[a.id] ??= []).push({ id: String(Date.now()), mine: true, text: a.text, at: Date.now(), state: "sent", seen: true }); tellFriends(); return null as T;
     case "launcher_status": return { config: (mem.web ??= { browser: "", sites: [{ name: "Ma boutique", url: "https://admin.shopify.com/store/exemple" }] }), browsers: [{ id: "chrome", name: "Google Chrome" }, { id: "firefox", name: "Mozilla Firefox" }], apps: 87, games: 6 } as T;
     case "launcher_configure": mem.web = a.value; return null as T;
     case "apps_top": {

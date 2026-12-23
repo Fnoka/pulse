@@ -61,7 +61,7 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX IF NOT EXISTS idx_games_start ON game_sessions(started_at);
     "#,
-    // v3 : amis et messages
+    // v3 : messages entre deux Pulse
     r#"
     CREATE TABLE IF NOT EXISTS friends (
         id    TEXT PRIMARY KEY,

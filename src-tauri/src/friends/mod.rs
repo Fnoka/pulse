@@ -1,8 +1,8 @@
-//! Amis et messages entre deux Pulse.
+//! Messages entre deux Pulse, et deux seulement.
 //!
 //! Désactivé tant que l'utilisateur n'a pas choisi un nom. Le relais (`serveur/`) ne transporte que
 //! des enveloppes chiffrées ; finances, agenda, ventes et état du PC ne passent jamais par ici.
-//! Le texte d'un ami n'est jamais donné à une IA.
+//! Le texte reçu n'est jamais donné à une IA.
 mod crypto;
 mod link;
 mod store;
@@ -25,6 +25,8 @@ const CONFIG: &str = "friends.config";
 const SECRET: &str = "friends.identity";
 const MAX_TEXT: usize = 2000;
 const DAY: i64 = 86_400_000;
+/// Réponse de Jarvis tant que rien n'est relié.
+pub const UNLINKED: &str = "Votre Pulse n'est pas encore relié à un autre. Ça se passe dans la page Messages.";
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -70,7 +72,14 @@ fn identity(_: &AppHandle) -> AppResult<Option<Identity>> {
     Ok(secrets::get(SECRET)?.and_then(|s| Identity::from_text(&s)))
 }
 fn mine(app: &AppHandle) -> AppResult<Identity> {
-    identity(app)?.filter(|_| config(app).enabled).ok_or_else(|| AppError::msg("Activez d'abord les amis dans la page Amis."))
+    identity(app)?.filter(|_| config(app).enabled).ok_or_else(|| AppError::msg("Reliez d'abord vos deux Pulse dans la page Messages."))
+}
+/// Un seul autre Pulse : il faut délier le premier avant d'en relier un nouveau.
+fn free(app: &AppHandle) -> AppResult<()> {
+    match store::person(&app.state::<Db>())? {
+        Some(p) => Err(AppError::msg(format!("Votre Pulse est déjà relié à {}. Déliez-le d'abord.", p.name))),
+        None => Ok(()),
+    }
 }
 fn changed(app: &AppHandle) {
     let _ = app.emit("friends://changed", ());
@@ -120,18 +129,15 @@ fn focused(app: &AppHandle) -> bool {
     app.get_webview_window("main").map(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false)).unwrap_or(false)
 }
 
-/// Annonce un événement : dans Pulse s'il est devant, sinon par Windows ; après la partie si un jeu tourne.
-fn announce(app: &AppHandle, friend: &str, name: &str, body: &str, message: bool) {
+/// Annonce un événement par Windows si Pulse n'est pas devant ; après la partie si un jeu tourne.
+/// Dans Pulse, la notification du haut suit les non lus et les demandes.
+fn announce(app: &AppHandle, name: &str, body: &str, message: bool) {
     changed(app);
     if games::is_playing(app) {
         if message {
             app.state::<FriendsState>().held.lock().push(name.into());
         }
-    } else if focused(app) {
-        if app.state::<FriendsState>().viewing.lock().as_deref() != Some(friend) || !message {
-            let _ = app.emit("friends://news", json!({ "id": friend, "name": name, "text": body }));
-        }
-    } else {
+    } else if !focused(app) {
         notify(app, name, body);
     }
 }
@@ -150,16 +156,24 @@ fn handle(app: &AppHandle, me: &Identity, e: &Value) -> AppResult<()> {
     match (get("t"), friend) {
         ("request", _) => {
             let Some(card) = link::card_for(&db, r)?.and_then(|c| c.open::<Card>(body)).filter(|c| c.is_from(from)) else {
-                log::warn!("demande d'ami illisible");
+                log::warn!("demande illisible");
                 return Ok(());
             };
+            // Un Pulse n'est relié qu'à un seul autre : une deuxième demande est refusée d'office.
+            if store::person(&db)?.is_some_and(|p| p.id != from) {
+                store::uninvite(&db, r)?;
+                store::queue(&db, from, &json!({ "t": "remove", "id": from }))?;
+                app.state::<FriendsState>().wake.notify_one();
+                return Ok(());
+            }
             store::put(&db, &card, "asking", now())?;
             store::uninvite(&db, r)?;
-            announce(app, from, &tidy_name(&card.name), "Veut vous ajouter à ses amis. Confirmez dans Pulse.", false);
+            announce(app, &tidy_name(&card.name), "Veut relier son Pulse au vôtre. Confirmez dans Pulse.", false);
         }
         ("accepted", Some(f)) if f.state == "waiting" => {
             store::set_state(&db, from, "friend")?;
-            announce(app, from, &f.name, "Vous êtes maintenant amis.", false);
+            announce(app, &f.name, "Vos deux Pulse sont reliés.", false);
+            let _ = app.emit("friends://linked", &f.name);
         }
         ("removed", Some(f)) => {
             if f.state == "friend" {
@@ -185,7 +199,7 @@ fn handle(app: &AppHandle, me: &Identity, e: &Value) -> AppResult<()> {
                 if focused(app) && app.state::<FriendsState>().viewing.lock().as_deref() == Some(from) {
                     store::seen(&db, from)?;
                 }
-                announce(app, from, &tidy_name(&l.name), &short(&l.text, 140), true);
+                announce(app, &tidy_name(&l.name), &short(&l.text, 140), true);
             }
         }
         ("delivered", Some(_)) => {
@@ -199,26 +213,17 @@ fn handle(app: &AppHandle, me: &Identity, e: &Value) -> AppResult<()> {
 
 // ---------------- Pour Jarvis ----------------
 
-/// Amis confirmés dont le nom ressemble à celui demandé.
-pub fn named(app: &AppHandle, wanted: &str) -> AppResult<Vec<(String, String)>> {
-    let list = store::all(&app.state::<Db>())?;
-    Ok(best(list.into_iter().filter(|f| f.state == "friend").map(|f| (f.id, f.name)).collect(), wanted))
+/// La personne reliée, une fois confirmée : (identifiant, nom).
+pub fn partner(app: &AppHandle) -> Option<(String, String)> {
+    let p = store::person(&app.state::<Db>()).ok().flatten()?;
+    (config(app).enabled && p.state == "friend").then_some((p.id, p.name))
 }
 
-fn best(list: Vec<(String, String)>, wanted: &str) -> Vec<(String, String)> {
+/// Le nom demandé est-il celui-ci, à une faute d'écoute près ?
+pub fn same_name(name: &str, wanted: &str) -> bool {
     use crate::finance::norm;
-    let w = norm(wanted).trim().to_string();
-    let exact: Vec<_> = list.iter().filter(|(_, n)| norm(n) == w).cloned().collect();
-    if !exact.is_empty() || w.is_empty() {
-        return exact;
-    }
-    list.into_iter()
-        .filter(|(_, n)| norm(n).split(' ').chain([norm(n).as_str()]).any(|p| p == w || (w.chars().count() >= 4 && crate::jarvis::voice::distance(p, &w) <= 1)))
-        .collect()
-}
-
-pub fn is_on(app: &AppHandle) -> bool {
-    config(app).enabled
+    let (n, w) = (norm(name), norm(wanted).trim().to_string());
+    !w.is_empty() && n.split(' ').chain([n.as_str()]).any(|p| p == w || (w.chars().count() >= 4 && crate::jarvis::voice::distance(p, &w) <= 1))
 }
 
 /// Non lus : ce qui s'affiche, et ce qui peut être lu à voix haute.
@@ -244,7 +249,7 @@ pub fn send(app: &AppHandle, to: &str, text: &str) -> AppResult<()> {
     }
     let me = mine(app)?;
     let db = app.state::<Db>();
-    let f = store::get(&db, to)?.filter(|f| f.state == "friend").ok_or_else(|| AppError::msg("Vous n'êtes pas amis."))?;
+    let f = store::get(&db, to)?.filter(|f| f.state == "friend").ok_or_else(|| AppError::msg("Vos deux Pulse ne sont pas reliés."))?;
     let l = Letter { id: uuid::Uuid::new_v4().simple().to_string(), from: me.id(), to: to.into(), name: tidy_name(&config(app).name), text: text.into(), at: now() };
     let body = me.write(&f.key, &l).ok_or_else(|| AppError::msg("Le message n'a pas pu être chiffré."))?;
     store::write(&db, &l)?;
@@ -270,11 +275,11 @@ pub fn friends_state(app: AppHandle) -> AppResult<Value> {
     }))
 }
 
-/// Active les amis, ou change le nom et les réglages. L'identité est créée la première fois.
+/// Active les messages, ou change le nom et les réglages. L'identité est créée la première fois.
 #[tauri::command]
 pub fn friends_configure(app: AppHandle, name: String, aloud: bool) -> AppResult<()> {
     if name.trim().is_empty() {
-        return Err(AppError::msg("Choisissez le nom que verront vos amis."));
+        return Err(AppError::msg("Choisissez le nom que verra l'autre personne."));
     }
     if identity(&app)?.is_none() {
         secrets::set(SECRET, &Identity::new().to_text())?;
@@ -285,9 +290,10 @@ pub fn friends_configure(app: AppHandle, name: String, aloud: bool) -> AppResult
 #[tauri::command]
 pub async fn friends_invite(app: AppHandle) -> AppResult<String> {
     let me = mine(&app)?;
+    free(&app)?;
     let code = Code::new();
     let card = code.seal(&me.card(&config(&app).name)).ok_or_else(|| AppError::msg("Le code n'a pas pu être créé."))?;
-    // Enregistré avant l'envoi : une réponse très rapide de l'ami doit pouvoir être lue.
+    // Enregistré avant l'envoi : une réponse très rapide doit pouvoir être lue.
     store::invite(&app.state::<Db>(), &code.lookup(), &code.shown(), now() + DAY)?;
     if let Err(e) = link::ask(&app, json!({ "t": "invite", "lookup": code.lookup(), "card": card })).await {
         store::uninvite(&app.state::<Db>(), &code.lookup())?;
@@ -306,14 +312,15 @@ pub async fn friends_uninvite(app: AppHandle, code: String) -> AppResult<()> {
     Ok(())
 }
 
-/// Tape le code d'un ami. Renvoie son nom ; il doit encore confirmer.
+/// Tape le code de l'autre personne. Renvoie son nom ; il doit encore confirmer.
 #[tauri::command]
 pub async fn friends_join(app: AppHandle, code: String) -> AppResult<String> {
     let me = mine(&app)?;
+    free(&app)?;
     let code = Code::parse(&code).ok_or_else(|| AppError::msg("Un code contient 16 lettres et chiffres, par exemple ABCD-EFGH-JKMN-PQRS."))?;
     let card = code.seal(&me.card(&config(&app).name)).ok_or_else(|| AppError::msg("Le code n'a pas pu être lu."))?;
     let r = link::ask(&app, json!({ "t": "redeem", "lookup": code.lookup(), "card": card })).await?;
-    let card = r["card"].as_str().and_then(|c| code.open::<Card>(c)).filter(|c| c.is_from(r["owner"].as_str().unwrap_or(""))).ok_or_else(|| AppError::msg("Ce code ne correspond pas à un ami."))?;
+    let card = r["card"].as_str().and_then(|c| code.open::<Card>(c)).filter(|c| c.is_from(r["owner"].as_str().unwrap_or(""))).ok_or_else(|| AppError::msg("Ce code ne correspond à personne."))?;
     store::put(&app.state::<Db>(), &card, "waiting", now())?;
     changed(&app);
     Ok(tidy_name(&card.name))
@@ -336,7 +343,7 @@ pub fn friends_answer(app: AppHandle, id: String, accept: bool) -> AppResult<()>
     Ok(())
 }
 
-/// Retire un ami et efface la conversation de ce PC.
+/// Délie les deux Pulse et efface la conversation de ce PC.
 #[tauri::command]
 pub fn friends_remove(app: AppHandle, id: String) -> AppResult<()> {
     let db = app.state::<Db>();
@@ -354,6 +361,15 @@ pub fn friends_remove(app: AppHandle, id: String) -> AppResult<()> {
 #[tauri::command]
 pub fn friends_messages(db: State<'_, Db>, id: String) -> AppResult<Vec<store::Message>> {
     store::messages(&db, &id)
+}
+
+/// Messages lus depuis la notification en haut de Pulse.
+#[tauri::command]
+pub fn friends_read(app: AppHandle, id: String) -> AppResult<()> {
+    if store::seen(&app.state::<Db>(), &id)? {
+        changed(&app);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -375,7 +391,7 @@ pub fn friends_viewing(app: AppHandle, id: Option<String>) -> AppResult<()> {
     Ok(())
 }
 
-/// Quitte les amis : tout est effacé, sur le relais puis ici.
+/// Arrête les messages : tout est effacé, sur le relais puis ici.
 #[tauri::command]
 pub async fn friends_quit(app: AppHandle) -> AppResult<()> {
     link::ask(&app, json!({ "t": "forget" })).await?;
@@ -399,13 +415,12 @@ mod tests {
     }
 
     #[test]
-    fn finds_a_friend_by_name() {
-        let l = || vec![("1".to_string(), "Sam".to_string()), ("2".into(), "Léa Martin".into()), ("3".into(), "Samuel".into())];
-        let ids = |w: &str| best(l(), w).into_iter().map(|x| x.0).collect::<Vec<_>>();
-        assert_eq!(ids("sam"), ["1"]);
-        assert_eq!(ids("lea"), ["2"]);
-        assert_eq!(ids("samuelle"), Vec::<String>::new());
-        assert_eq!(ids("samuell"), ["3"]);
-        assert!(ids("paul").is_empty() && ids("").is_empty());
+    fn recognizes_the_name() {
+        for (name, said) in [("Sam", "sam"), ("Léa Martin", "lea"), ("Léa Martin", "Léa Martin"), ("Samuel", "samuell")] {
+            assert!(same_name(name, said), "{name} / {said}");
+        }
+        for (name, said) in [("Sam", "Paul"), ("Sam", ""), ("Samuel", "Sam"), ("Léa", "maman")] {
+            assert!(!same_name(name, said), "{name} / {said}");
+        }
     }
 }
