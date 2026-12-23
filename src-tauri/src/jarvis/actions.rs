@@ -406,8 +406,8 @@ pub fn prepare(db: &Db, r: Request, now: NaiveDateTime) -> AppResult<Prepared> {
         }
         Request::Media(m) => Prepared::one("", plan("", vec![], "", Op::Media(m))),
         Request::Page(p) => Prepared::one("", plan("", vec![], "", Op::Page(p))),
-        // Traités par `resolve`, qui a besoin de la liste des applications.
-        Request::Open { .. } | Request::Search { .. } | Request::Tell { .. } | Request::Undo => Prepared::default(),
+        // Traités par `resolve`, qui a besoin de la liste des applications, ou par `act`.
+        Request::Open { .. } | Request::Search { .. } | Request::Tell { .. } | Request::Call(_) | Request::Undo => Prepared::default(),
     })
 }
 

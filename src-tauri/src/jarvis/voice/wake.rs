@@ -82,22 +82,25 @@ fn floor(l: &VecDeque<f32>) -> Option<f32> {
     Some(v[v.len() * 6 / 10])
 }
 
+/// Détecteur de parole. `folder` : dossier des modèles de voix, où son fichier est posé.
+pub fn detector(folder: &Path) -> AppResult<VoiceActivityDetector> {
+    let file = folder.join("silero_vad.onnx");
+    if std::fs::metadata(&file).map(|m| m.len() != VAD.len() as u64).unwrap_or(true) {
+        std::fs::write(&file, VAD)?;
+    }
+    let mut c = VadModelConfig { sample_rate: RATE as i32, num_threads: 1, provider: Some("cpu".into()), ..Default::default() };
+    c.silero_vad.model = Some(file.to_string_lossy().into_owned());
+    c.silero_vad.threshold = 0.5;
+    c.silero_vad.min_speech_duration = 0.1;
+    c.silero_vad.min_silence_duration = 0.35;
+    c.silero_vad.max_speech_duration = 60.0;
+    c.silero_vad.window_size = BLOCK as i32;
+    VoiceActivityDetector::create(&c, 70.0).ok_or_else(|| AppError::msg("Le détecteur de parole n'a pas pu démarrer."))
+}
+
 impl Wake {
-    /// `folder` : dossier des modèles de voix, où est posé le détecteur de parole.
     pub fn new(folder: &Path) -> AppResult<Self> {
-        let file = folder.join("silero_vad.onnx");
-        if std::fs::metadata(&file).map(|m| m.len() != VAD.len() as u64).unwrap_or(true) {
-            std::fs::write(&file, VAD)?;
-        }
-        let mut c = VadModelConfig { sample_rate: RATE as i32, num_threads: 1, provider: Some("cpu".into()), ..Default::default() };
-        c.silero_vad.model = Some(file.to_string_lossy().into_owned());
-        c.silero_vad.threshold = 0.5;
-        c.silero_vad.min_speech_duration = 0.1;
-        c.silero_vad.min_silence_duration = 0.35;
-        c.silero_vad.max_speech_duration = 60.0;
-        c.silero_vad.window_size = BLOCK as i32;
-        let vad = VoiceActivityDetector::create(&c, 70.0).ok_or_else(|| AppError::msg("Le détecteur de parole n'a pas pu démarrer."))?;
-        Ok(Wake { vad, before: VecDeque::new(), clip: vec![], levels: VecDeque::new(), state: State::Idle })
+        Ok(Wake { vad: detector(folder)?, before: VecDeque::new(), clip: vec![], levels: VecDeque::new(), state: State::Idle })
     }
 
     /// Oublie tout ce qui a été entendu.

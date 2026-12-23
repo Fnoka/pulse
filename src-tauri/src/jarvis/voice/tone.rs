@@ -72,6 +72,21 @@ fn breathe(s: &str) -> String {
     }
 }
 
+/// Mots réellement prononcés, une fois les indications retirées.
+pub fn words(text: &str) -> String {
+    let mut out = String::new();
+    let mut tag = false;
+    for c in text.chars() {
+        match c {
+            '[' => tag = true,
+            ']' => tag = false,
+            c if !tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Ajoute les indications. `take` : quelle façon de le dire.
 pub fn direct(text: &str, take: usize) -> String {
     let mut out: Vec<String> = vec![];
@@ -100,11 +115,6 @@ pub fn direct(text: &str, take: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Mots réellement prononcés, une fois les indications retirées.
-    fn heard(t: &str) -> String {
-        regex::Regex::new(r"\[[^\]]*\]").unwrap().replace_all(t, " ").split_whitespace().collect::<Vec<_>>().join(" ")
-    }
 
     #[test]
     fn follows_the_meaning() {
@@ -137,7 +147,7 @@ mod tests {
         ] {
             for take in 0..TAKES {
                 let d = direct(t, take);
-                assert_eq!(heard(&d), t, "{d}");
+                assert_eq!(words(&d), t, "{d}");
                 assert!(d.matches('[').count() <= 2 * sentences(t).len() + 2, "trop d'indications : {d}");
             }
         }

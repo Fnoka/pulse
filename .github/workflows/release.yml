@@ -36,6 +36,9 @@ jobs:
           } else {
             "publish=true" >> $env:GITHUB_OUTPUT
             Write-Host "Nouvelle version v$v à publier."
+            # Les nouveautés de cette version, telles que Pulse les affiche.
+            $points = ./scripts/notes.ps1 $v
+            "notes<<FIN_DES_NOTES`n$($points -join "`n")`nFIN_DES_NOTES" >> $env:GITHUB_OUTPUT
           }
           exit 0
 
@@ -81,7 +84,10 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: Pulse v__VERSION__
-          releaseBody: Mise à jour installée automatiquement par Pulse. Pour une première installation, téléchargez le fichier « setup.exe » ci-dessous.
+          releaseBody: |
+            ${{ steps.version.outputs.notes }}
+
+            Mise à jour installée automatiquement par Pulse. Pour une première installation, téléchargez le fichier « setup.exe » ci-dessous.
           releaseDraft: false
           prerelease: false
           uploadUpdaterJson: true

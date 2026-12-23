@@ -31,7 +31,7 @@ jobs:
           npm ci
           npm run build
           cd src-tauri
-          cargo build --release --locked --features tauri/custom-protocol
+          cargo build --release --locked --features tauri/custom-protocol,essai
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "EXE=$env:GITHUB_WORKSPACE\src-tauri\target\release\pulse.exe" >> $env:GITHUB_ENV
       - name: Piloter l'application
@@ -46,8 +46,17 @@ jobs:
           New-Item $reg -Force | Out-Null
           Set-ItemProperty $reg "pulse.exe" "--remote-debugging-port=9222 --remote-allow-origins=*"
           npm install --no-save --no-package-lock --prefix .github/essai playwright-core 2>&1 | Select-Object -Last 1
+          # À la place d'ElevenLabs : une voix de synthèse, sur cette machine.
+          python -m pip install --quiet sherpa-onnx numpy
+          $env:PYTHONIOENCODING = "utf-8"
+          Start-Process python ".github\essai\voix.py voix 8799 questions" -NoNewWindow -RedirectStandardOutput voix.txt -RedirectStandardError voix.err.txt
+          for ($i = 0; $i -lt 60 -and -not (Select-String -Quiet "prêt" voix.txt -Encoding utf8 -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          Get-Content voix.err.txt -Tail 5
+          $env:PULSE_VOIX = "http://127.0.0.1:8799"
           node .github/essai/pilote.mjs $env:EXE
           $code = $LASTEXITCODE
+          $env:PULSE_VOIX = ""
+          echo "--- voix d'essai"; Get-Content voix.txt -Encoding utf8
           echo "--- sortie d'erreur"; Get-Content err.txt -Tail 40
           echo "--- erreurs gardées"; Get-Content "$env:APPDATA\app.pulse.dashboard\erreurs.txt" -ErrorAction SilentlyContinue
           echo "--- journal de Windows"

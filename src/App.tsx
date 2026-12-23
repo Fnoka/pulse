@@ -5,6 +5,7 @@ import { Splash, useIntro } from "./components/Splash";
 import { MessageNotice } from "./components/MessageNotice";
 import { Toasts } from "./components/ui";
 import { UpdateToast } from "./components/UpdateToast";
+import { WhatsNew } from "./components/WhatsNew";
 import { notify } from "./hooks/data";
 import { isTauri, listen } from "./lib/ipc";
 import { useFriends } from "./lib/friends";
@@ -124,6 +125,7 @@ export default function App() {
         </div>
       )}
       {shown && <MessageNotice />}
+      <WhatsNew ready={intro.phase === "done"} />
       <Toasts />
       <UpdateToast />
       <Splash {...intro} />

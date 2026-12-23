@@ -50,6 +50,12 @@ jobs:
         run: |
           rm -rf target/sherpa-onnx-prebuilt
           cargo clean -p sherpa-onnx-sys
+      - name: Nouveautés de cette version, comme à la publication
+        shell: pwsh
+        run: |
+          $points = ./scripts/notes.ps1 (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          "notes<<FIN_DES_NOTES`n$($points -join "`n")`nFIN_DES_NOTES" >> $env:GITHUB_OUTPUT
+          $points
       - run: npm ci
       - run: npm run build
 

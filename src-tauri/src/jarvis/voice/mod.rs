@@ -4,6 +4,7 @@
 //! compris, puis il est effacé ; rien n'est écrit sur le disque. La réponse est dite par ElevenLabs. La question comprise suit le même
 //! chemin qu'une question tapée : la barre l'affiche et appelle `jarvis_ask`.
 mod audio;
+mod call;
 mod eleven;
 mod engine;
 pub(crate) mod heard;
@@ -24,12 +25,13 @@ use audio::{Player, Recorder, Sound};
 use eleven::{Service, Style};
 use engine::Ears;
 use models::EARS;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -87,6 +89,35 @@ pub struct Key {
     pub pressed: bool,
 }
 
+/// Appel en cours, tel que la barre l'affiche.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CallState {
+    /// Début, en millisecondes.
+    since: i64,
+    /// Le micro est ouvert et tout est prêt.
+    live: bool,
+    muted: bool,
+    /// Jarvis répond « Je vous écoute. » en décrochant.
+    #[serde(skip)]
+    greet: bool,
+}
+
+/// Question comprise, à prendre par la barre.
+#[derive(Serialize, Clone, Debug)]
+pub struct Heard {
+    text: String,
+    /// Dite dans la foulée de la précédente, avant toute réponse : elle la complète sans doute.
+    follows: bool,
+}
+
+/// Ce que Jarvis a dit, et quand : de quoi reconnaître sa voix si le micro l'entend.
+struct Spoken {
+    text: String,
+    from: Instant,
+    to: Option<Instant>,
+}
+
 pub struct VoiceState {
     keys: Mutex<Option<Sender<Key>>>,
     ears: Mutex<Option<Arc<Ears>>>,
@@ -104,7 +135,7 @@ pub struct VoiceState {
     /// Appui qui n'a servi qu'à couper la voix.
     muted_only: AtomicBool,
     /// Dernière question comprise, en attente d'être prise par la barre.
-    question: Mutex<Option<String>>,
+    question: Mutex<Option<Heard>>,
     player: Mutex<Option<Player>>,
     /// Numéro de la lecture en cours.
     speech: AtomicU64,
@@ -121,6 +152,13 @@ pub struct VoiceState {
     /// État de l'écoute continue : active, ou raison de l'arrêt.
     wake_on: AtomicBool,
     wake_error: Mutex<Option<String>>,
+    /// Appel en cours. `None` : raccroché.
+    call: Mutex<Option<CallState>>,
+    /// Quelqu'un parle pendant l'appel : la réponse attend son tour.
+    talking: AtomicBool,
+    spoken: Mutex<VecDeque<Spoken>>,
+    /// Réveille le fil d'écoute quand un appel commence.
+    bell: (Mutex<()>, Condvar),
 }
 
 impl VoiceState {
@@ -147,6 +185,10 @@ impl VoiceState {
             dismiss: AtomicBool::new(false),
             wake_on: AtomicBool::new(false),
             wake_error: Mutex::new(None),
+            call: Mutex::new(None),
+            talking: AtomicBool::new(false),
+            spoken: Mutex::default(),
+            bell: Default::default(),
         }
     }
 
@@ -220,8 +262,9 @@ fn ears(app: &AppHandle) -> AppResult<Arc<Ears>> {
     Ok(e.clone().unwrap())
 }
 
+/// Baisse ou remonte la musique. Pendant un appel, elle reste basse du début à la fin.
 fn duck(app: &AppHandle, on: bool) {
-    if !on || config(app).duck {
+    if if on { config(app).duck } else { !in_call(app) } {
         media::duck(app, on);
     }
 }
@@ -231,6 +274,12 @@ fn duck(app: &AppHandle, on: bool) {
 fn wake_loop(app: &AppHandle) {
     let st = app.state::<VoiceState>();
     loop {
+        if in_call(app) {
+            let error = call_session(app).err().map(|e| e.to_string());
+            call_ended(app, error);
+            continue;
+        }
+        let mut wait = Duration::from_millis(700);
         let c = config(app);
         if c.enabled && c.wake && installed(app) && (c.wake_in_game || !games::is_playing(app)) {
             let r = wake_session(app, &c);
@@ -244,13 +293,17 @@ fn wake_loop(app: &AppHandle) {
             if let Some(e) = &failed {
                 log::warn!("écoute continue : {e}");
             }
-            let wait = if failed.is_some() { 5 } else { 0 };
+            if failed.is_some() {
+                wait = Duration::from_secs(5);
+            }
             *st.wake_error.lock() = failed;
-            std::thread::sleep(Duration::from_secs(wait));
         } else {
             *st.wake_error.lock() = None;
         }
-        std::thread::sleep(Duration::from_millis(700));
+        let mut g = st.bell.0.lock();
+        if !in_call(app) {
+            st.bell.1.wait_for(&mut g, wait);
+        }
     }
 }
 
@@ -260,25 +313,16 @@ fn wake_session(app: &AppHandle, c: &Config) -> AppResult<()> {
     let version = st.changes.load(Ordering::Relaxed);
     let ears = ears(app)?;
     let mut wake = wake::Wake::new(&root(app)?)?;
-    let live = audio::Live::open(&c.mic)?;
-    let resampler = sherpa_onnx::LinearResampler::create(live.rate as i32, wake::RATE as i32).ok_or_else(|| AppError::msg("Format de micro non pris en charge."))?;
+    let mut mic = Mic::open(&c.mic)?;
     st.wake_on.store(true, Ordering::Relaxed);
     *st.wake_error.lock() = None;
     let hear = |s: &[f32]| ears.hear(&Sound { samples: s.to_vec(), rate: wake::RATE });
-    let mut rest: Vec<f32> = vec![];
-    let mut last_sound = Instant::now();
     loop {
         std::thread::sleep(Duration::from_millis(60));
         if st.changes.load(Ordering::Relaxed) != version || (!c.wake_in_game && games::is_playing(app)) {
             return Ok(());
         }
-        let raw = live.take();
-        if !raw.is_empty() {
-            last_sound = Instant::now();
-        }
-        if live.is_broken() || last_sound.elapsed() > Duration::from_secs(8) {
-            return Err(AppError::msg("Le micro ne répond plus. Nouvel essai dans quelques secondes."));
-        }
+        let raw = mic.take().ok_or_else(|| AppError::msg("Le micro ne répond plus. Nouvel essai dans quelques secondes."))?;
         // Les modèles restent chargés tant que l'écoute est active.
         *st.used.lock() = Instant::now();
         // Raccourci maintenu, essai du micro, ou Jarvis qui parle : on n'écoute pas par-dessus.
@@ -286,20 +330,16 @@ fn wake_session(app: &AppHandle, c: &Config) -> AppResult<()> {
         if taken || st.player.lock().is_some() || st.dismiss.load(Ordering::Relaxed) {
             st.dismiss.store(false, Ordering::Relaxed);
             wake.reset();
-            rest.clear();
             if st.waking.swap(false, Ordering::Relaxed) && !taken {
                 duck(app, false);
                 emit(app, "idle", Value::Null);
             }
             continue;
         }
-        rest.extend(resampler.resample(&raw, false));
         if wake.listening() {
             emit(app, "listening", json!(audio::meter(&raw)));
         }
-        let ready = rest.len() / wake::BLOCK * wake::BLOCK;
-        let blocks: Vec<f32> = rest.drain(..ready).collect();
-        for block in blocks.chunks(wake::BLOCK) {
+        for block in raw.chunks(wake::BLOCK) {
             match wake.feed(block, hear) {
                 wake::Step::Nothing => {}
                 wake::Step::Woke => {
@@ -328,7 +368,249 @@ fn wake_session(app: &AppHandle, c: &Config) -> AppResult<()> {
     }
 }
 
+/// Micro ouvert, rendu par blocs entiers à la fréquence des modèles.
+struct Mic {
+    live: audio::Live,
+    resampler: sherpa_onnx::LinearResampler,
+    rest: Vec<f32>,
+    last_sound: Instant,
+}
+
+impl Mic {
+    fn open(id: &str) -> AppResult<Self> {
+        let live = audio::Live::open(id)?;
+        let resampler = sherpa_onnx::LinearResampler::create(live.rate as i32, wake::RATE as i32).ok_or_else(|| AppError::msg("Format de micro non pris en charge."))?;
+        Ok(Mic { live, resampler, rest: vec![], last_sound: Instant::now() })
+    }
+    /// Son reçu depuis la dernière fois. `None` : le micro ne répond plus.
+    fn take(&mut self) -> Option<Vec<f32>> {
+        let raw = self.live.take();
+        if !raw.is_empty() {
+            self.last_sound = Instant::now();
+            self.rest.extend(self.resampler.resample(&raw, false));
+        }
+        let ready = self.rest.len() / wake::BLOCK * wake::BLOCK;
+        (!self.live.is_broken() && self.last_sound.elapsed() < Duration::from_secs(8)).then(|| self.rest.drain(..ready).collect())
+    }
+}
+
+// ---------------- Appel ----------------
+
+/// Suite d'une phrase : dite dans ce délai, et avant toute réponse.
+const SAME_BREATH: Duration = Duration::from_millis(2500);
+/// La voix de Jarvis s'entend encore un peu après la fin : carte son, écho de la pièce.
+const TAIL: Duration = Duration::from_millis(350);
+
+pub fn in_call(app: &AppHandle) -> bool {
+    app.state::<VoiceState>().call.lock().is_some()
+}
+
+fn emit_call(app: &AppHandle, error: Option<String>) {
+    let call = app.state::<VoiceState>().call.lock().clone();
+    let _ = app.emit("voice://call", json!({ "call": call, "error": error }));
+}
+
+/// Décroche. `greet` : Jarvis répond « Je vous écoute. »
+pub fn call_start(app: &AppHandle, greet: bool) -> AppResult<()> {
+    if !config(app).enabled {
+        return Err(AppError::msg("La commande vocale est désactivée. Ouvrez Paramètres, Voix dans Pulse."));
+    }
+    if !installed(app) {
+        return Err(AppError::msg(MISSING));
+    }
+    let st = app.state::<VoiceState>();
+    {
+        let mut call = st.call.lock();
+        if call.is_some() {
+            return Ok(());
+        }
+        *call = Some(CallState { since: chrono::Utc::now().timestamp_millis(), live: false, muted: false, greet });
+    }
+    st.quiet.store(false, Ordering::Relaxed);
+    emit_call(app, None);
+    // L'écoute de « OK Jarvis » rend le micro, et l'appel le prend.
+    st.changes.fetch_add(1, Ordering::Relaxed);
+    let _g = st.bell.0.lock();
+    st.bell.1.notify_all();
+    Ok(())
+}
+
+/// Raccroche. Le micro se ferme aussitôt.
+pub fn call_stop(app: &AppHandle) {
+    if app.state::<VoiceState>().call.lock().take().is_some() {
+        hush(app);
+        emit_call(app, None);
+    }
+}
+
+fn call_ended(app: &AppHandle, error: Option<String>) {
+    let st = app.state::<VoiceState>();
+    st.talking.store(false, Ordering::Relaxed);
+    if let Some(e) = &error {
+        log::warn!("appel : {e}");
+        st.call.lock().take();
+        hush(app);
+        emit_call(app, error);
+    }
+    window::undock();
+    window::release_escape(app);
+    duck(app, false);
+    chime(app, false);
+}
+
+/// Deux notes : on sait que l'appel commence ou finit sans regarder l'écran.
+fn chime(app: &AppHandle, up: bool) {
+    let volume = config(app).volume;
+    std::thread::spawn(move || {
+        if let Ok(p) = Player::new() {
+            p.push(&audio::chime(up), volume);
+            p.finish();
+        }
+    });
+}
+
+/// Ce que Jarvis disait à cet instant.
+fn saying(st: &VoiceState, at: Instant) -> Option<String> {
+    st.spoken.lock().iter().rev().find(|s| at >= s.from && s.to.map(|t| at <= t + TAIL).unwrap_or(true)).map(|s| s.text.clone())
+}
+
+/// Écoute, du décroché au raccroché.
+fn call_session(app: &AppHandle) -> AppResult<()> {
+    let st = app.state::<VoiceState>();
+    let mut c = config(app);
+    let mut version = st.changes.load(Ordering::Relaxed);
+    // Le micro s'ouvre en premier : rien n'est perdu pendant que les modèles se chargent.
+    let mut mic = Mic::open(&c.mic)?;
+    chime(app, true);
+    duck(app, true);
+    if st.call.lock().as_ref().map(|x| x.greet).unwrap_or(false) && c.reply && !c.voice_id.is_empty() {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = say(&app, "Je vous écoute.", &config(&app)).await {
+                hush(&app);
+                emit(&app, "error", json!(e.to_string()));
+            }
+        });
+    }
+    let ears = ears(app)?;
+    let mut call = call::Call::new(&root(app)?)?;
+    let hear = |s: &[f32]| ears.hear(&Sound { samples: s.to_vec(), rate: wake::RATE });
+    if let Some(x) = st.call.lock().as_mut() {
+        x.live = true;
+    }
+    emit_call(app, None);
+    let mut playing = games::is_playing(app);
+    let (mut began, mut last) = (Instant::now(), None::<Instant>);
+    let (mut level, mut failures) = (0.0f32, 0);
+    loop {
+        std::thread::sleep(Duration::from_millis(40));
+        let Some(now) = st.call.lock().clone() else { return Ok(()) };
+        if st.changes.load(Ordering::Relaxed) != version {
+            version = st.changes.load(Ordering::Relaxed);
+            let old = std::mem::replace(&mut c, config(app));
+            if !c.enabled || !installed(app) {
+                call_stop(app);
+                return Ok(());
+            }
+            if c.mic != old.mic {
+                call.reset();
+                mic = Mic::open(&c.mic)?;
+            }
+        }
+        // En partie, seule la voix compte : rien ne s'affiche par-dessus le jeu.
+        if games::is_playing(app) != playing {
+            playing = !playing;
+            if playing { window::hide(app) } else { window::open_quiet(app) }
+        }
+        *st.used.lock() = Instant::now();
+        let Some(raw) = mic.take() else {
+            // Casque rebranché, sortie de veille : le micro revient souvent tout de suite.
+            failures += 1;
+            if failures > 3 {
+                return Err(AppError::msg("Le micro ne répond plus : l'appel est terminé."));
+            }
+            call.reset();
+            std::thread::sleep(Duration::from_secs(1));
+            mic = Mic::open(&c.mic)?;
+            continue;
+        };
+        if now.muted || st.testing.load(Ordering::Relaxed) {
+            call.reset();
+            st.talking.store(false, Ordering::Relaxed);
+            continue;
+        }
+        let heard = Instant::now();
+        for (i, block) in raw.chunks(wake::BLOCK).enumerate() {
+            // Moment où ce son a été capté : le traitement peut avoir pris du retard.
+            let late = Duration::from_secs_f32(raw.len().saturating_sub((i + 1) * wake::BLOCK) as f32 / wake::RATE as f32);
+            let at = heard.checked_sub(late).unwrap_or(heard);
+            let script = saying(&st, at);
+            match call.feed(block, call::Moment { script: script.as_deref(), asking: super::is_waiting(app) }, hear) {
+                call::Step::Nothing => {}
+                call::Step::Talking => {
+                    began = at;
+                    st.talking.store(true, Ordering::Relaxed);
+                }
+                call::Step::Silence => st.talking.store(false, Ordering::Relaxed),
+                call::Step::Hush => {
+                    hush(app);
+                    st.talking.store(false, Ordering::Relaxed);
+                }
+                call::Step::Interrupt => {
+                    began = at;
+                    st.talking.store(true, Ordering::Relaxed);
+                    hush(app);
+                }
+                call::Step::Said(q) => {
+                    // Une réponse encore en préparation ne vaut plus : la question a continué, ou changé.
+                    let answered = last.map(|l| st.spoken.lock().iter().any(|s| s.from > l)).unwrap_or(true);
+                    let follows = !answered && last.map(|l| began.saturating_duration_since(l) < SAME_BREATH).unwrap_or(false);
+                    last = Some(at);
+                    failures = 0;
+                    hush(app);
+                    st.talking.store(false, Ordering::Relaxed);
+                    st.quiet.store(false, Ordering::Relaxed);
+                    let text = fix(app, &q)?;
+                    *st.question.lock() = Some(Heard { text, follows });
+                    emit(app, "heard", Value::Null);
+                }
+            }
+        }
+        // Niveau du micro : inutile si personne ne le voit.
+        let l = audio::meter(&raw);
+        if (l - level).abs() > 0.04 && st.player.lock().is_none() && window::is_open(app) {
+            level = l;
+            emit(app, "listening", json!(l));
+        }
+    }
+}
+
+#[tauri::command]
+pub fn voice_call_start(app: AppHandle) -> AppResult<()> {
+    call_start(&app, true)
+}
+
+#[tauri::command]
+pub fn voice_call_stop(app: AppHandle) {
+    call_stop(&app);
+}
+
+#[tauri::command]
+pub fn voice_call_mute(app: AppHandle, muted: bool) {
+    if let Some(c) = app.state::<VoiceState>().call.lock().as_mut() {
+        c.muted = muted;
+    }
+    emit_call(&app, None);
+}
+
+#[tauri::command]
+pub fn voice_call_state(state: State<'_, VoiceState>) -> Option<CallState> {
+    state.call.lock().clone()
+}
+
 // ---------------- Raccourci ----------------
+
+const MISSING: &str = "La reconnaissance vocale n'est pas installée. Ouvrez Paramètres, Voix dans Pulse.";
 
 /// Touche enfoncée.
 fn key_down(app: &AppHandle) {
@@ -340,7 +622,8 @@ fn key_down(app: &AppHandle) {
     st.held.store(false, Ordering::Relaxed);
     // Il parle : l'appui le fait taire. Le maintenir permet d'enchaîner une question.
     st.muted_only.store(hush(app), Ordering::Relaxed);
-    if !config(app).enabled {
+    // En appel, il écoute déjà : le raccourci ne sert qu'à montrer ou ranger la barre.
+    if !config(app).enabled || in_call(app) {
         return;
     }
     let app = app.clone();
@@ -354,7 +637,7 @@ fn key_down(app: &AppHandle) {
         st.quiet.store(false, Ordering::Relaxed);
         window::open_quiet(&app);
         if !installed(&app) {
-            return emit(&app, "error", json!("La reconnaissance vocale n'est pas installée. Ouvrez Paramètres, Voix dans Pulse."));
+            return emit(&app, "error", json!(MISSING));
         }
         // Le chargement commence pendant que la question se pose.
         let warm = app.clone();
@@ -432,7 +715,7 @@ fn deliver(app: &AppHandle, result: AppResult<String>) {
             emit(app, "error", json!(e.to_string()));
         }
         Ok(t) => {
-            *app.state::<VoiceState>().question.lock() = Some(t);
+            *app.state::<VoiceState>().question.lock() = Some(Heard { text: t, follows: false });
             emit(app, "heard", Value::Null);
             if !config(app).reply {
                 window::release_escape(app);
@@ -475,6 +758,9 @@ fn hush(app: &AppHandle) -> bool {
     if let Some(p) = player {
         p.stop();
     }
+    if let Some(s) = st.spoken.lock().back_mut() {
+        s.to.get_or_insert_with(Instant::now);
+    }
     if speaking {
         window::release_escape(app);
         duck(app, false);
@@ -499,17 +785,19 @@ fn escape(app: &AppHandle) {
 /// Au-delà, une réponse est lue en plusieurs fois.
 const CHUNK: usize = 300;
 
-/// Demande une phrase à ElevenLabs, ou la reprend si elle vient d'être dite.
-async fn fetch(app: &AppHandle, text: &str, c: &Config) -> AppResult<Arc<Sound>> {
+/// Demande une phrase à ElevenLabs, ou la reprend si elle vient d'être dite. `each` reçoit la voix à mesure qu'elle arrive.
+async fn fetch(app: &AppHandle, text: &str, c: &Config, mut each: impl FnMut(&[f32], u32)) -> AppResult<Arc<Sound>> {
     if c.voice_id.is_empty() {
         return Err(AppError::msg("Choisissez une voix ElevenLabs dans Paramètres, Voix."));
     }
     let st = app.state::<VoiceState>();
     let id = format!("{}|{}|{:.2}|{text}", c.voice_id, c.fast, if c.fast { c.speed } else { 1.0 });
-    if let Some((_, s)) = st.said.lock().iter().find(|(k, _)| *k == id) {
-        return Ok(s.clone());
+    let known = st.said.lock().iter().find(|(k, _)| *k == id).map(|(_, s)| s.clone());
+    if let Some(s) = known {
+        each(&s.samples, s.rate);
+        return Ok(s);
     }
-    let sound = Arc::new(Service::saved()?.say(&c.voice_id, text, Style { fast: c.fast, speed: c.speed }).await?);
+    let sound = Arc::new(Service::saved()?.say(&c.voice_id, text, Style { fast: c.fast, speed: c.speed }, |s| each(s, eleven::RATE)).await?);
     if text.chars().count() <= 110 {
         let mut said = st.said.lock();
         if said.len() >= 30 {
@@ -542,36 +830,92 @@ async fn say(app: &AppHandle, text: &str, c: &Config) -> AppResult<()> {
     perform(app, script(text, c, take), c).await
 }
 
-/// Un nouvel appel, Échap ou le raccourci interrompt la lecture.
+/// Voix reçue d'avance avant de commencer : une connexion irrégulière ne s'entend pas.
+const AHEAD: usize = eleven::RATE as usize / 4;
+
+/// Une nouvelle réponse, Échap ou le raccourci interrompt la lecture.
 async fn perform(app: &AppHandle, parts: Vec<String>, c: &Config) -> AppResult<()> {
     hush(app);
     let st = app.state::<VoiceState>();
     let id = st.speech.load(Ordering::Relaxed);
-    let current = |app: &AppHandle| app.state::<VoiceState>().speech.load(Ordering::Relaxed) == id;
-    let mut player: Option<Player> = None;
+    let script = tone::words(&parts.join(" "));
+    // Les morceaux arrivent d'un côté ; ce fil les joue, dès qu'il y en a assez et que personne ne parle.
+    let (tx, rx) = channel::<(Vec<f32>, u32)>();
+    let (player, volume) = (app.clone(), c.volume);
+    let playing = tauri::async_runtime::spawn_blocking(move || play(&player, id, script, volume, rx));
+    let mut result = Ok(());
     for part in parts {
-        let sound = fetch(app, &part, c).await?;
-        if !current(app) {
-            return Ok(());
-        }
-        if player.is_none() {
-            let p = Player::new()?;
-            *st.player.lock() = Some(p.clone());
-            duck(app, true);
-            window::grab_escape(app);
-            emit(app, "speaking", Value::Null);
-            player = Some(p);
-        }
-        if let Some(p) = &player {
-            p.push(&sound, c.volume);
+        let sent = tx.clone();
+        let r = fetch(app, &part, c, |s, rate| {
+            let _ = sent.send((s.to_vec(), rate));
+        });
+        // Interrompu : inutile d'attendre la fin de la voix.
+        let r = tokio::select! {
+            r = r => r,
+            _ = stopped(app, id) => return Ok(()),
+        };
+        if let Err(e) = r {
+            result = Err(e);
+            break;
         }
     }
-    if let Some(p) = player {
-        let _ = tauri::async_runtime::spawn_blocking(move || p.finish()).await;
-        if current(app) {
-            hush(app);
+    drop(tx);
+    let played = playing.await.unwrap_or(Ok(()));
+    if st.speech.load(Ordering::Relaxed) == id {
+        hush(app);
+    }
+    result.and(played)
+}
+
+/// Se termine quand cette lecture n'est plus d'actualité.
+async fn stopped(app: &AppHandle, id: u64) {
+    while app.state::<VoiceState>().speech.load(Ordering::Relaxed) == id {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn play(app: &AppHandle, id: u64, script: String, volume: f32, voice: Receiver<(Vec<f32>, u32)>) -> AppResult<()> {
+    let st = app.state::<VoiceState>();
+    let current = || st.speech.load(Ordering::Relaxed) == id;
+    let mut ready: Vec<f32> = vec![];
+    let mut rate = eleven::RATE;
+    for (s, r) in voice.iter() {
+        ready.extend(s);
+        rate = r;
+        if ready.len() >= AHEAD {
+            break;
         }
     }
+    // Quelqu'un parle : on le laisse finir. S'il pose une question, cette réponse est abandonnée.
+    let limit = Instant::now() + Duration::from_secs(10);
+    while st.talking.load(Ordering::Relaxed) && current() && Instant::now() < limit {
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    if ready.is_empty() || !current() {
+        return Ok(());
+    }
+    let p = Player::new()?;
+    {
+        let mut spoken = st.spoken.lock();
+        spoken.push_back(Spoken { text: script, from: Instant::now(), to: None });
+        let extra = spoken.len().saturating_sub(6);
+        spoken.drain(..extra);
+    }
+    *st.player.lock() = Some(p.clone());
+    // Interrompu juste avant : personne d'autre ne l'arrêterait.
+    if !current() {
+        hush(app);
+        return Ok(());
+    }
+    duck(app, true);
+    window::grab_escape(app);
+    emit(app, "speaking", Value::Null);
+    let mut pour = p.pour(rate, volume);
+    pour(&ready);
+    for (s, _) in voice.iter() {
+        pour(&s);
+    }
+    p.finish();
     Ok(())
 }
 
@@ -579,7 +923,7 @@ async fn perform(app: &AppHandle, parts: Vec<String>, c: &Config) -> AppResult<(
 
 /// La barre récupère la question comprise (une seule fois).
 #[tauri::command]
-pub fn voice_take(state: State<'_, VoiceState>) -> Option<String> {
+pub fn voice_take(state: State<'_, VoiceState>) -> Option<Heard> {
     state.question.lock().take()
 }
 
@@ -752,7 +1096,7 @@ pub async fn voice_choose(app: AppHandle, id: String) -> AppResult<String> {
     let mut c = Config { voice_id: id, voice_name: name.clone(), ..config(&app) };
     let hello = script("Bonjour, c'est Jarvis.", &c, 0);
     for part in &hello {
-        fetch(&app, part, &c).await?;
+        fetch(&app, part, &c, |_, _| {}).await?;
     }
     // Réglages relus : ils ont pu changer pendant l'essai.
     c = Config { voice_id: c.voice_id, voice_name: c.voice_name, ..config(&app) };

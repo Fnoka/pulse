@@ -171,18 +171,53 @@ impl Sound {
 // ---------------- Haut-parleurs ----------------
 
 /// Conversion de fréquence par interpolation : suffisant pour de la voix.
-fn resample(s: &[f32], from: u32, to: u32) -> Vec<f32> {
-    if from == to || s.is_empty() {
-        return s.to_vec();
+/// Elle continue d'un morceau à l'autre, sans craquement à la jonction.
+struct Stretch {
+    step: f64,
+    at: f64,
+    last: Option<f32>,
+}
+
+impl Stretch {
+    fn new(from: u32, to: u32) -> Self {
+        Stretch { step: from as f64 / to as f64, at: 0.0, last: None }
     }
-    let step = from as f64 / to as f64;
-    (0..(s.len() as f64 / step) as usize)
-        .map(|i| {
-            let x = i as f64 * step;
-            let (a, f) = (x as usize, x.fract() as f32);
-            s[a] * (1.0 - f) + s.get(a + 1).copied().unwrap_or(s[a]) * f
+    fn feed(&mut self, s: &[f32]) -> Vec<f32> {
+        if self.step == 1.0 {
+            return s.to_vec();
+        }
+        // La dernière valeur du morceau précédent sert de point de départ.
+        let s: Vec<f32> = self.last.into_iter().chain(s.iter().copied()).collect();
+        let Some(end) = s.last().copied() else { return vec![] };
+        let mut out = Vec::with_capacity((s.len() as f64 / self.step) as usize + 1);
+        while self.at + 1.0 < s.len() as f64 {
+            let (a, f) = (self.at as usize, self.at.fract() as f32);
+            out.push(s[a] * (1.0 - f) + s[a + 1] * f);
+            self.at += self.step;
+        }
+        self.at -= (s.len() - 1) as f64;
+        self.last = Some(end);
+        out
+    }
+}
+
+/// Deux notes discrètes : elles montent quand un appel commence, et descendent quand il finit.
+pub fn chime(up: bool) -> Sound {
+    const RATE: u32 = 24_000;
+    let notes = if up { [587.33f32, 880.0] } else { [880.0, 587.33] };
+    let len = RATE as usize * 13 / 100;
+    let samples = notes
+        .iter()
+        .flat_map(|f| {
+            (0..len).map(move |i| {
+                let t = i as f32 / RATE as f32;
+                // Attaque douce, puis la note s'éteint.
+                let shape = (t / 0.008).min(1.0) * (-t * 22.0).exp();
+                ((t * f * std::f32::consts::TAU).sin() + 0.25 * (t * f * 2.0 * std::f32::consts::TAU).sin()) * shape * 0.35
+            })
         })
-        .collect()
+        .collect();
+    Sound { samples, rate: RATE }
 }
 
 #[derive(Default)]
@@ -271,8 +306,15 @@ impl Player {
     }
 
     pub fn push(&self, sound: &Sound, volume: f32) {
-        let s = resample(&sound.samples, sound.rate, self.rate);
-        self.queue.0.lock().samples.extend(s.into_iter().map(|x| (x * volume).clamp(-1.0, 1.0)));
+        self.pour(sound.rate, volume)(&sound.samples);
+    }
+    /// Pour un son qui arrive par morceaux.
+    pub fn pour(&self, rate: u32, volume: f32) -> impl FnMut(&[f32]) {
+        let (queue, mut stretch) = (self.queue.clone(), Stretch::new(rate, self.rate));
+        move |s| {
+            let s = stretch.feed(s);
+            queue.0.lock().samples.extend(s.into_iter().map(|x| (x * volume).clamp(-1.0, 1.0)));
+        }
     }
     /// Silence immédiat.
     pub fn stop(&self) {
@@ -301,10 +343,20 @@ mod tests {
     #[test]
     fn resamples_and_detects_silence() {
         let s: Vec<f32> = (0..2400).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+        let resample = |s: &[f32], from, to| Stretch::new(from, to).feed(s);
         let up = resample(&s, 24_000, 48_000);
-        assert_eq!(up.len(), 4800);
+        assert_eq!(up.len(), 4798);
         assert!((up[200] - s[100]).abs() < 1e-6 && (up[201] - (s[100] + s[101]) / 2.0).abs() < 1e-6);
         assert_eq!(resample(&s, 44_100, 44_100), s);
+        // En morceaux de taille quelconque, le résultat est le même qu'en une fois.
+        for to in [48_000, 44_100, 16_000] {
+            let mut st = Stretch::new(24_000, to);
+            let cut: Vec<f32> = s.chunks(37).flat_map(|c| st.feed(c)).collect();
+            let whole = resample(&s, 24_000, to);
+            assert!(cut.len().abs_diff(whole.len()) <= 1 && cut.iter().zip(&whole).all(|(a, b)| (a - b).abs() < 1e-3), "{to}");
+        }
+        let c = chime(true);
+        assert!(c.seconds() < 0.3 && c.samples.iter().all(|x| x.abs() < 0.5) && !c.is_silent());
         assert!(!Sound { samples: s, rate: 24_000 }.is_silent());
         assert!(Sound { samples: vec![0.001; 24_000], rate: 24_000 }.is_silent());
         assert!(Sound { samples: vec![], rate: 24_000 }.is_silent());

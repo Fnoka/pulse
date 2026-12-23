@@ -1856,6 +1856,53 @@ code {
   font-size: 0.72rem;
   color: var(--text-3);
 }
+.news {
+  display: grid;
+  gap: 1.3rem;
+  max-height: 56vh;
+  overflow-y: auto;
+  margin-right: -0.6rem;
+  padding-right: 0.6rem;
+}
+.news h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+}
+.news h3 small {
+  flex-shrink: 0;
+  font-size: 0.76rem;
+  font-weight: 450;
+  letter-spacing: 0;
+  color: var(--text-3);
+}
+.news ul {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.news li {
+  position: relative;
+  padding-left: 1.1rem;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.news li::before {
+  content: "";
+  position: absolute;
+  left: 0.15rem;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
 .notice footer {
   display: flex;
   justify-content: flex-end;

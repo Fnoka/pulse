@@ -149,7 +149,8 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
   await new Promise((r) => setTimeout(r, 120));
   const a = (args ?? {}) as Record<string, any>;
   switch (cmd) {
-    case "settings_get": return (mem[a.key] ?? null) as T;
+    // « ?nouveautes=1.2.0 » imite une mise à jour depuis cette version.
+    case "settings_get": return (mem[a.key] ?? (a.key === "app.newsSeen" ? new URLSearchParams(location.search).get("nouveautes") : null)) as T;
     case "settings_set": mem[a.key] = a.value; return null as T;
     case "system_snapshot": return snapshot() as T;
     case "voice_status": return {
@@ -161,6 +162,19 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "voice_key": mem.voiceKey = a.key; return null as T;
     case "voice_choose": await new Promise((r) => setTimeout(r, 600)); Object.assign(mem.voice as object, { voiceId: a.id, voiceName: "Voix d'exemple" }); return "Voix d'exemple" as T;
     case "voice_take": { const q = (window as any).__heard ?? null; (window as any).__heard = null; return q as T; }
+    case "voice_call_state": return (mem.call ?? null) as T;
+    case "voice_call_start":
+      mem.call = { since: Date.now() - 151_000, live: true, muted: false };
+      (window as any).__emit("voice://call", { call: mem.call, error: null });
+      return null as T;
+    case "voice_call_mute":
+      mem.call = { ...(mem.call as object), muted: a.muted };
+      (window as any).__emit("voice://call", { call: mem.call, error: null });
+      return null as T;
+    case "voice_call_stop":
+      mem.call = null;
+      (window as any).__emit("voice://call", { call: null, error: null });
+      return null as T;
     case "jarvis_context": return { game: new URLSearchParams(location.search).has("jeu") ? "Marvel Rivals" : null, claude: true } as T;
     case "jarvis_status": return {
       config: (mem.jarvis ??= { enabled: true, shortcut: "Alt+J", model: "" }), shortcutError: null, version: "0.9.2",
@@ -250,7 +264,7 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "finance_get_opening": return { balanceCents: 120000, savingsCents: 800000, currency: "EUR" } as T;
     case "agenda_upcoming": return events.slice(0, a.limit ?? 5) as T;
     case "agenda_list": return events.filter((e) => e.start < a.to && e.end >= a.from) as T;
-    case "updater_status": return { state: "uptodate", currentVersion: "0.2.0", availableVersion: null, notes: null, progress: null, lastCheck: new Date().toISOString(), error: null, installAt: null, postponed: false } as T;
+    case "updater_status": return { state: "uptodate", currentVersion: "1.4.0", availableVersion: null, notes: null, progress: null, lastCheck: new Date().toISOString(), error: null, installAt: null, postponed: false } as T;
     case "shopify_status": return { connected: false } as T;
     case "app_info": return { version: "0.1.0", name: "Pulse", dataDir: "%APPDATA%\\app.pulse.dashboard", tauri: "2", platform: "aperçu", arch: "", shopifyApiVersion: "2026-10" } as T;
     default: return null as T;

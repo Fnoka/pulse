@@ -1,4 +1,4 @@
-import { AudioLines, Download, Mic, Square, Trash2, Volume2 } from "lucide-react";
+import { AudioLines, Download, Mic, Phone, Square, Trash2, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, invoke, listen, openExternal } from "../lib/ipc";
 import { bytes } from "../lib/format";
@@ -154,6 +154,9 @@ export function VoiceSettings() {
         <CardTitle icon={<Mic size={15} />}>Parler à Jarvis</CardTitle>
         <Row label="Commande vocale" hint="Maintenez le raccourci de Jarvis pour parler, relâchez pour envoyer. Un appui court ouvre la barre">
           <Switch on={c.enabled} onChange={(enabled) => change({ enabled })} label="Commande vocale" />
+        </Row>
+        <Row label="Appel" hint="Une vraie conversation : il écoute, répond, et réécoute jusqu'à ce que vous raccrochiez. Aussi avec le bouton téléphone de sa barre, ou en disant « on s'appelle ». Chaque réponse lue utilise vos crédits ElevenLabs">
+          <button className="btn sm" disabled={!s.installed || !c.enabled} onClick={() => invoke("jarvis_open").then(() => invoke("voice_call_start")).catch(fail)}><Phone size={13} /> Appeler</button>
         </Row>
         <Row label="Micro" hint="Le son reste en mémoire le temps d'être compris, puis il est effacé. Rien n'est enregistré">
           <select className="input" style={{ ...field, width: 240 }} value={s.mics.some((m) => m.id === c.mic) ? c.mic : ""} onChange={(e) => change({ mic: e.target.value })} aria-label="Micro">

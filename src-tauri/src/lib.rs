@@ -110,8 +110,8 @@ fn announce_update(app: &AppHandle) {
     let db = app.state::<db::Db>();
     let current = app.package_info().version.to_string();
     let last = settings::get_raw(&db, "app.lastVersion").ok().flatten().and_then(|v| v.as_str().map(String::from));
-    if let Some(prev) = last {
-        if prev != current && settings::ui_bool(&db, "notifications", true) {
+    if let Some(prev) = &last {
+        if *prev != current && settings::ui_bool(&db, "notifications", true) {
             let _ = app
                 .notification()
                 .builder()
@@ -120,8 +120,15 @@ fn announce_update(app: &AppHandle) {
                 .show();
         }
     }
+    // Nouveautés déjà vues : tout ce qui précède l'installation, ou la version d'avant pour un Pulse plus ancien.
+    if !matches!(settings::get_raw(&db, NEWS_SEEN), Ok(Some(_))) {
+        let _ = settings::set_raw(&db, NEWS_SEEN, &serde_json::json!(last.as_ref().unwrap_or(&current)));
+    }
     let _ = settings::set_raw(&db, "app.lastVersion", &serde_json::json!(current));
 }
+
+/// Dernière version dont les nouveautés ont été montrées.
+const NEWS_SEEN: &str = "app.newsSeen";
 
 /// Écrit les erreurs internes dans « erreurs.txt », à côté de la base : elles restent sur ce PC.
 fn keep_errors(dir: &std::path::Path) {
@@ -213,6 +220,7 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             // La barre de Jarvis se cache dès qu'on clique ailleurs ; Alt+F4 la cache aussi.
             WindowEvent::Focused(false) if window.label() == jarvis::window::LABEL => jarvis::window::on_blur(window.app_handle()),
+            WindowEvent::Moved(p) if window.label() == jarvis::window::LABEL => jarvis::window::on_moved(window.app_handle(), p.x, p.y),
             WindowEvent::CloseRequested { api, .. } if window.label() == jarvis::window::LABEL => {
                 api.prevent_close();
                 jarvis::window::hide(window.app_handle());
@@ -280,6 +288,10 @@ pub fn run() {
             jarvis::jarvis_action_drop,
             jarvis::jarvis_action_undo,
             jarvis::voice::voice_take,
+            jarvis::voice::voice_call_start,
+            jarvis::voice::voice_call_stop,
+            jarvis::voice::voice_call_mute,
+            jarvis::voice::voice_call_state,
             jarvis::voice::voice_speak,
             jarvis::voice::voice_stop,
             jarvis::voice::voice_status,
@@ -300,6 +312,7 @@ pub fn run() {
             jarvis::jarvis_open,
             jarvis::jarvis_hide,
             jarvis::jarvis_resize,
+            jarvis::jarvis_tuck,
             jarvis::jarvis_context,
             jarvis::jarvis_status,
             jarvis::jarvis_configure,
@@ -326,4 +339,19 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de Pulse");
+}
+
+#[cfg(test)]
+mod tests {
+    /// Chaque version publiée explique ce qu'elle change : la fenêtre des nouveautés et la page de la version en dépendent.
+    #[test]
+    fn tells_what_is_new() {
+        let notes = include_str!("../../NOUVEAUTES.md");
+        let part = notes.split("\n## ").find(|p| p.starts_with(&format!("{} | ", env!("CARGO_PKG_VERSION")))).expect("nouveautés de cette version absentes");
+        assert!(part.lines().filter(|l| l.starts_with("- ")).count() >= 1);
+        for p in notes.split("\n## ").skip(1) {
+            let head: Vec<&str> = p.lines().next().unwrap_or("").split(" | ").collect();
+            assert!(head.len() == 3 && head[1].len() == 10 && !head[2].is_empty(), "{head:?}");
+        }
+    }
 }

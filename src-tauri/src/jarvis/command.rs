@@ -52,6 +52,8 @@ pub enum Request {
     Search { what: String, youtube: bool },
     /// Message à l'autre Pulse.
     Tell { to: String, text: String },
+    /// Commencer un appel avec Jarvis, ou raccrocher.
+    Call(bool),
     Undo,
 }
 
@@ -160,6 +162,54 @@ pub fn consent(q: &str) -> Option<bool> {
         return Some(false);
     }
     words.iter().all(|w| YES.contains(w)).then_some(true)
+}
+
+// ---------------- Conversation ----------------
+
+/// Politesses et petites phrases d'une conversation : Pulse y répond lui-même, tout de suite.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Talk {
+    Thanks,
+    Hello,
+    HowAreYou,
+    /// « Jarvis ? », « tu m'entends ? »
+    There,
+    Repeat,
+    Bye,
+}
+
+/// La phrase sans les mots qui ne changent rien (« bon alors Jarvis… »).
+fn bare(p: &str, skip: &[&str]) -> String {
+    let start = |w: &&str| matches!(*w, "bon" | "alors" | "et" | "hey" | "he" | "eh" | "ah" | "oh" | "bah" | "ben" | "dis" | "allez");
+    p.split_whitespace().filter(|w| !matches!(*w, "jarvis" | "ok" | "okay" | "euh") && !skip.contains(w)).skip_while(start).collect::<Vec<_>>().join(" ")
+}
+
+pub fn small_talk(q: &str) -> Option<Talk> {
+    re!(BYE, r"^(?:(?:c est (?:bon|tout)|merci|super|parfait|voila|d accord|je te laisse|je vous laisse|salut) )*(?:au revoir|a (?:plus(?: tard)?|bientot|demain|toute|(?:toute|tout) a l heure|la prochaine)|bye(?: bye)?|ciao|tchao|bonne (?:nuit|soiree|journee)|je te laisse|je vous laisse|c est tout(?: pour (?:le moment|l instant|aujourd hui|moi))?)(?: (?:merci|a toi|a vous|salut))*$");
+    re!(THANKS, r"^(?:(?:super|parfait|genial|nickel|top|c est (?:bon|gentil|parfait|super)|non|oui|d accord|tres bien) )*(?:merci|je te remercie|je vous remercie)(?: (?:beaucoup|bien|a toi|a vous|c est gentil|mille fois|infiniment))*$");
+    re!(HELLO, r"^(?:re|bonjour|bonsoir|salut|coucou|hello|yo|rebonjour)(?: (?:a toi|a vous|mon ami))?$");
+    re!(HOW, r"^(?:(?:bonjour|bonsoir|salut|coucou|hello|yo) )?(?:(?:comment )?ca va|comment (?:vas-tu|tu vas|allez-vous|vous allez)|tu vas bien|vous allez bien|(?:c est )?la forme)(?: (?:bien|toi|vous|aujourd hui|ce matin|ce soir))*$");
+    re!(THERE, r"^(?:allo|(?:est-ce que )?(?:tu es|t es|vous etes) (?:la|toujours la|encore la)|(?:est-ce que )?(?:tu m|vous m) (?:entends|entendez|ecoutes|ecoutez)(?: bien)?|il y a quelqu un)?$");
+    re!(REPEAT, r"^(?:(?:tu peux|peux-tu|vous pouvez|pouvez-vous) )?(?:repete[rsz]?|repetez|redis|redire|redites)(?:[ -](?:moi|le|la|ca|s il (?:te|vous) plait|stp|svp|la (?:reponse|phrase)|encore))*$|^(?:pardon|comment|quoi|hein|(?:je n |j )ai (?:pas|rien) (?:compris|entendu|suivi))$");
+    let p = flat(q);
+    // « Jarvis » seul : il est appelé. Une phrase vide ne l'est pas.
+    if p.trim().is_empty() {
+        return None;
+    }
+    let t = bare(&p, &[]);
+    [(&*THANKS, Talk::Thanks), (&*BYE, Talk::Bye), (&*HELLO, Talk::Hello), (&*HOW, Talk::HowAreYou), (&*THERE, Talk::There), (&*REPEAT, Talk::Repeat)].into_iter().find(|(r, _)| r.is_match(&t)).map(|(_, t)| t).filter(|k| *k != Talk::There || !t.is_empty() || is(&p, &["jarvis"]))
+}
+
+/// Commencer un appel (« on s'appelle ? »), ou raccrocher.
+fn phone(p: &str) -> Option<bool> {
+    re!(PICK_UP, r"^(?:(?:pass|met|lanc|activ|demarr|commenc|ouvr)\w*(?:-toi)? (?:(?:moi|toi|nous|en|le|un|une|la) )*(?:mode )?(?:appel|conversation)(?: vocale?)?|mode (?:appel|conversation)|on s appelle|appelle[sz]?[- ]moi|appelons-nous|(?:je veux|je voudrais|j aimerais|on peut) (?:t |vous |s )?(?:appeler|parler|discuter)|(?:parlons|discutons)(?: un peu)?)$");
+    re!(HANG_UP, r"^(?:raccroche[rsz]?|(?:termin|coup|arret|fini|quitt|ferm|stopp?|desactiv)\w* (?:le |l |la |cet |cette |notre )?(?:mode )?(?:appel|conversation|communication)|fin (?:de |d )?(?:l )?appel)$");
+    let t = bare(p, &["tu", "peux", "vous", "pouvez", "maintenant", "stp", "svp", "s", "il", "te", "plait", "merci", "c", "est"]);
+    let u = bare(p, &["maintenant", "stp", "svp", "merci"]);
+    if HANG_UP.is_match(&t) {
+        return Some(false);
+    }
+    (PICK_UP.is_match(&t) || PICK_UP.is_match(&u)).then_some(true)
 }
 
 // ---------------- Nombres écrits en lettres ----------------
@@ -457,6 +507,9 @@ fn parse_one(q: &str, today: NaiveDate) -> Option<Request> {
     let plain = p.trim().trim_start_matches("ok ").trim_start_matches("jarvis ").to_string();
     if UNDO.is_match(&plain) {
         return Some(Request::Undo);
+    }
+    if let Some(start) = phone(&p) {
+        return Some(Request::Call(start));
     }
     if is(&p, &["combien", "quand", "pourquoi", "quel", "quelle", "quels", "quelles"]) {
         return None;
@@ -1093,6 +1146,45 @@ mod tests {
         assert_eq!(p("ouvre mes messages"), Some(Request::Page("friends")));
         assert_eq!(p("ouvre l'agenda"), Some(Request::Page("agenda")));
         assert_eq!(p("ouvre les paramètres"), Some(Request::Page("settings")));
+    }
+
+    #[test]
+    fn holds_a_conversation() {
+        for (q, want) in [
+            ("Merci beaucoup Jarvis.", Talk::Thanks),
+            ("C'est bon, merci !", Talk::Thanks),
+            ("Bonjour Jarvis", Talk::Hello),
+            ("Salut Jarvis, ça va ?", Talk::HowAreYou),
+            ("Comment vas-tu ?", Talk::HowAreYou),
+            ("Jarvis ?", Talk::There),
+            ("Tu m'entends ?", Talk::There),
+            ("Tu peux répéter, s'il te plaît ?", Talk::Repeat),
+            ("Pardon ?", Talk::Repeat),
+            ("Au revoir Jarvis", Talk::Bye),
+            ("C'est tout, merci.", Talk::Bye),
+            ("Allez, à plus tard !", Talk::Bye),
+            ("Bonne nuit", Talk::Bye),
+        ] {
+            assert_eq!(small_talk(q), Some(want), "{q}");
+        }
+        for q in ["Merci d'ajouter 25 € au restaurant", "Bonjour, combien j'ai dépensé hier ?", "Comment va ma boutique ?", "Ça va être juste ce mois-ci ?", "Quoi de neuf ?", "OK", "", "Comment je fais pour connecter Shopify ?", "À demain midi, mets un rendez-vous"] {
+            assert_eq!(small_talk(q), None, "{q}");
+        }
+        for (q, want) in [
+            ("On s'appelle ?", true),
+            ("Jarvis, passe en mode appel", true),
+            ("lance un appel", true),
+            ("Appelle-moi", true),
+            ("raccroche", false),
+            ("Tu peux raccrocher, merci", false),
+            ("Termine l'appel", false),
+            ("coupe la conversation", false),
+        ] {
+            assert_eq!(p(q), Some(Request::Call(want)), "{q}");
+        }
+        for q in ["annule l'appel avec le dentiste", "ajoute un appel avec Sam demain à 15h", "appelle Maman", "passe en mode sombre", "coupe la musique"] {
+            assert!(!matches!(p(q), Some(Request::Call(_))), "{q}");
+        }
     }
 
     #[test]

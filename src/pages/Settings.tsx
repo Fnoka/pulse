@@ -1,7 +1,7 @@
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Bell, CloudDownload, Database, Download, Eye, EyeOff, GripVertical, Info, Landmark, Link2, Monitor, Palette, Plug, Power, RotateCcw, Store, Upload, Music2, LayoutGrid } from "lucide-react";
+import { Bell, CloudDownload, Database, Download, Eye, EyeOff, GripVertical, Info, Landmark, Link2, Monitor, Palette, Plug, Power, RotateCcw, Sparkles, Store, Upload, Music2, LayoutGrid } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { GoogleCalendarConnect } from "../components/GoogleCalendar";
 import { PAGES, SETTINGS_TABS } from "../components/Shell";
@@ -10,6 +10,7 @@ import { VoiceSettings } from "../components/VoiceSettings";
 import { CardTitle, Confirm, Glass, Pending, Range, Seg, Switch } from "../components/ui";
 import { notify, useShopifyStatus } from "../hooks/data";
 import { errorMessage, invoke, isTauri, pickFile, pickSavePath } from "../lib/ipc";
+import { RELEASES, useNews } from "../lib/news";
 import { ACCENTS, DEFAULT_UI, useApp, useLive, type UiSettings } from "../lib/store";
 import type { PageId } from "../lib/types";
 
@@ -376,6 +377,11 @@ export default function Settings() {
                     Rechercher
                   </button>
                 )}
+              </Row>
+              <Row label="Nouveautés" hint="Ce que chaque version a changé">
+                <button className="btn sm" onClick={() => useNews.getState().show(RELEASES)}>
+                  <Sparkles size={13} /> Voir
+                </button>
               </Row>
               <Row label="Mises à jour automatiques" hint="Téléchargement en arrière-plan, installation signée et vérifiée, redémarrage automatique (immédiat si Pulse est réduit dans la zone de notification)">
                 <Switch on={ui.autoUpdate} onChange={set("autoUpdate")} />

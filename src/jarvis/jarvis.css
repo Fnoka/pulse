@@ -297,6 +297,49 @@ body {
   color: var(--warn);
 }
 
+/* Appel */
+.jv-clock {
+  font-size: 0.82rem;
+  color: var(--text-2);
+}
+.jv-hang,
+.jv-hang:hover:not(:disabled) {
+  border-color: transparent;
+  background: #e5484d;
+  color: #fff;
+}
+.jv-hang:hover:not(:disabled) {
+  background: #f2555a;
+}
+.jv-muted {
+  color: var(--warn);
+}
+.jv-close {
+  margin-left: -6px;
+  color: var(--text-3);
+}
+.jv-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 9px 0 15px;
+  border-radius: 23px;
+  cursor: grab;
+}
+.jv-status {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.92rem;
+  font-weight: 500;
+}
+.jv-pill .jv-meter {
+  height: 20px;
+}
+.jv-pill .btn {
+  border-radius: 50%;
+}
+
 /* Actions à valider */
 .jv-cards {
   display: flex;

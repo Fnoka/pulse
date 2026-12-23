@@ -1,6 +1,6 @@
 [package]
 name = "pulse"
-version = "1.3.1"
+version = "1.4.0"
 description = "Pulse — centre de contrôle personnel"
 authors = ["Pulse"]
 edition = "2021"
@@ -80,7 +80,7 @@ winreg = "0.55"
 keyring = { version = "3", features = ["sync-secret-service"] }
 
 [features]
-# Essais : relais local et secrets dans un fichier. Jamais dans une version publiée.
+# Essais : relais et voix locaux, secrets dans un fichier. Jamais dans une version publiée.
 essai = []
 
 [profile.release]

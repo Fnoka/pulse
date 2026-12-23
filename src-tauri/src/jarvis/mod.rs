@@ -129,6 +129,13 @@ pub struct Answer {
     pub undo: Option<String>,
     /// Texte à dire à voix haute, s'il diffère de celui affiché.
     pub aloud: Option<String>,
+    /// Un ordre vient d'être exécuté : la phrase ne doit pas être rejouée.
+    pub done: bool,
+    /// Au revoir : l'appel se termine une fois la réponse dite.
+    pub hang_up: bool,
+    /// Politesse : elle n'entre pas dans le fil de la conversation.
+    #[serde(skip)]
+    pub chat: bool,
 }
 
 fn config(db: &Db) -> Config {
@@ -183,6 +190,11 @@ fn on_open(app: &AppHandle) -> bool {
         });
     }
     fresh
+}
+
+/// Une fiche attend-elle un « oui » ou un « non » ?
+fn is_waiting(app: &AppHandle) -> bool {
+    !app.state::<JarvisState>().plans.lock().plans.is_empty()
 }
 
 fn on_hide(app: &AppHandle) {
@@ -647,10 +659,31 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
                     return Ok(Some(a));
                 }
                 let (text, undo) = run_plans(app, &waiting.plans)?;
-                return Ok(Some(Answer { undo, ..say(text) }));
+                return Ok(Some(Answer { undo, done: true, ..say(text) }));
             }
             None => {}
         }
+    }
+    if let Some(t) = command::small_talk(question) {
+        // « Répète » reprend la dernière réponse, avec ses fiches s'il y en a.
+        let again = st.turns.lock().last().map(|t| t.answer.clone());
+        let hour = Local::now().hour();
+        let hello = if (5..18).contains(&hour) { "Bonjour" } else { "Bonsoir" };
+        let text = match t {
+            command::Talk::Thanks => "Avec plaisir.".into(),
+            command::Talk::Hello => format!("{hello}. Que puis-je faire pour vous ?"),
+            command::Talk::HowAreYou => format!("{hello}. Tout va bien, merci. Que puis-je faire pour vous ?"),
+            command::Talk::There => "Oui, je vous écoute.".into(),
+            command::Talk::Repeat => again.unwrap_or_else(|| "Je n'ai encore rien dit.".into()),
+            command::Talk::Bye => "À bientôt.".into(),
+        };
+        let mut a = Answer { chat: true, hang_up: t == command::Talk::Bye && voice::in_call(app), ..say(text) };
+        if t == command::Talk::Repeat {
+            a.actions = waiting.plans.iter().map(|p| p.card.clone()).collect();
+            a.exclusive = waiting.exclusive;
+            *st.plans.lock() = waiting;
+        }
+        return Ok(Some(a));
     }
     // Messages reçus : lus par Pulse, jamais transmis à une IA.
     if command::asks_messages(question) {
@@ -691,8 +724,19 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
     }
     if asked == [command::Request::Undo] {
         return Ok(Some(match undo_last(app, None) {
-            Ok(t) => say(t),
+            Ok(t) => Answer { done: true, ..say(t) },
             Err(e) => say(e.to_string()),
+        }));
+    }
+    if let [command::Request::Call(start)] = asked[..] {
+        return Ok(Some(match (start, voice::in_call(app)) {
+            (true, true) => say("Nous sommes déjà en appel, je vous écoute.".into()),
+            (true, false) => match voice::call_start(app, false) {
+                Ok(()) => Answer { done: true, chat: true, ..say("C'est parti, je vous écoute.".into()) },
+                Err(e) => say(e.to_string()),
+            },
+            (false, true) => Answer { done: true, chat: true, hang_up: true, ..say("À bientôt.".into()) },
+            (false, false) => say("Il n'y a pas d'appel en cours.".into()),
         }));
     }
     let (mut said, mut plans, mut exclusive) = (vec![], vec![], false);
@@ -722,7 +766,7 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
     // Sans conséquence sur les données (musique, apparence, page) : fait tout de suite.
     if !plans.is_empty() && !exclusive && plans.iter().all(|p| p.now) {
         let (text, undo) = run_plans(app, &plans)?;
-        return Ok(Some(Answer { undo, ..say(text) }));
+        return Ok(Some(Answer { undo, done: true, ..say(text) }));
     }
     let a = Answer { actions: plans.iter().map(|p| p.card.clone()).collect(), exclusive, ..say(said.join(" ")) };
     *st.plans.lock() = Pending { plans, exclusive };
@@ -779,7 +823,7 @@ pub async fn jarvis_ask(app: AppHandle, question: String) -> AppResult<Option<An
     };
     // Ce qu'on écrit à l'autre personne, et ce qu'elle écrit, n'entre pas dans la mémoire relue par l'IA.
     let private = command::asks_messages(&question) || command::parse(&question, Local::now().date_naive()).iter().any(|r| matches!(r, command::Request::Tell { .. }));
-    if !private {
+    if !private && !answer.chat {
         remember(&st, Turn { question, answer: answer.text.clone(), calls, blocks: answer.blocks.clone() });
     }
     Ok(Some(answer))
@@ -928,9 +972,15 @@ pub fn jarvis_hide(app: AppHandle) {
     window::hide(&app);
 }
 
+/// Range la barre : elle disparaît, ou se réduit en pastille pendant un appel.
 #[tauri::command]
-pub fn jarvis_resize(app: AppHandle, height: f64) {
-    window::resize(&app, height);
+pub fn jarvis_tuck(app: AppHandle) {
+    window::tuck(&app);
+}
+
+#[tauri::command]
+pub fn jarvis_resize(app: AppHandle, height: f64, pill: bool) {
+    window::resize(&app, height, pill);
 }
 
 /// Ce que la barre affiche à l'ouverture.

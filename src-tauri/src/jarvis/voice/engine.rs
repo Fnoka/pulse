@@ -132,6 +132,151 @@ mod tests {
         assert!(alone, "sans question, l'écoute doit s'arrêter d'elle-même");
     }
 
+    /// Une pièce simulée : Jarvis parle dans des haut-parleurs (ou un casque), quelqu'un lui répond au micro.
+    struct Room {
+        ears: Ears,
+        mouth: Mouth,
+        call: crate::jarvis::voice::call::Call,
+        /// Force de la voix de Jarvis dans le micro. 0 : au casque.
+        echo: f32,
+    }
+
+    impl Room {
+        fn voice(&self, text: &str, voice: u8) -> Vec<f32> {
+            use crate::jarvis::voice::wake::RATE;
+            let v = self.mouth.say(&for_test_voice(&spoken::spoken(text)), voice, 1.0).unwrap();
+            sherpa_onnx::LinearResampler::create(v.rate as i32, RATE as i32).unwrap().resample(&v.samples, true)
+        }
+
+        /// Jarvis dit `answer` ; `user` : texte, voix, et moment en secondes (compté depuis la fin de Jarvis si `after`).
+        /// Renvoie ce qui s'est passé, avec les heures.
+        fn play(&mut self, answer: &str, asking: bool, user: Option<(&str, u8, f32, bool)>) -> Vec<(f32, crate::jarvis::voice::call::Step)> {
+            use crate::jarvis::voice::{call::{Moment, Step}, wake::{BLOCK, RATE}};
+            let rate = RATE as usize;
+            let jarvis = if answer.is_empty() { vec![] } else { self.voice(answer, 2) };
+            let start = rate / 2;
+            let mut end = start + jarvis.len();
+            // Le son traverse la pièce : retard, puis quelques rebonds sur les murs.
+            let mut track = vec![0.0f32; end + rate * 9];
+            for (delay, gain) in [(0.05, 1.0), (0.071, 0.45), (0.097, 0.3), (0.131, 0.2), (0.19, 0.1)] {
+                let d = start + (delay * RATE as f32) as usize;
+                jarvis.iter().enumerate().for_each(|(i, x)| track[d + i] += x * gain * self.echo);
+            }
+            let mut person = vec![0.0f32; track.len()];
+            if let Some((text, voice, at, after)) = user {
+                let from = ((if after { end } else { start }) as f32 + at * RATE as f32) as usize;
+                self.voice(text, voice).iter().enumerate().for_each(|(i, x)| if let Some(y) = person.get_mut(from + i) { *y += x });
+            }
+            let ears = &self.ears;
+            let hear = |x: &[f32]| {
+                let t = ears.hear(&Sound { samples: x.to_vec(), rate: RATE });
+                println!("         « {t} » ({:.1} s)", x.len() as f32 / RATE as f32);
+                t
+            };
+            let (mut out, mut seed) = (vec![], 7u32);
+            let mut cut = usize::MAX;
+            for k in 0..track.len() / BLOCK {
+                let from = k * BLOCK;
+                let block: Vec<f32> = (from..from + BLOCK)
+                    .map(|i| {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        let noise = (seed >> 16) as f32 / 65536.0 - 0.5;
+                        person[i] + noise * 0.004 + if i < cut { track[i] } else { 0.0 }
+                    })
+                    .collect();
+                // Comme dans Pulse : sa voix est encore attendue 0,35 s après la fin.
+                let script = (from >= start && from < end + rate * 35 / 100).then_some(answer).filter(|a| !a.is_empty());
+                let step = self.call.feed(&block, Moment { script, asking }, hear);
+                if step == Step::Interrupt {
+                    // Il se tait ; le son déjà parti s'entend encore un instant.
+                    (end, cut) = (from, from + rate / 10);
+                }
+                if !matches!(step, Step::Nothing | Step::Talking) {
+                    out.push((from as f32 / RATE as f32, step));
+                }
+            }
+            self.call.reset();
+            println!("écho {:.2} | {answer:?} + {user:?}\n      -> {out:?}", self.echo);
+            out
+        }
+    }
+
+    /// Beaucoup de réponses, dans des haut-parleurs plus ou moins forts : il ne doit jamais se couper lui-même.
+    /// À la demande : PULSE_TEST_ALONE=1.
+    #[test]
+    fn never_interrupts_itself() {
+        use crate::jarvis::voice::call::{Call, Step};
+        let (Ok(root), Ok(_)) = (std::env::var("PULSE_TEST_VOICE"), std::env::var("PULSE_TEST_ALONE")) else { return };
+        let root = std::path::PathBuf::from(root);
+        let echo: f32 = std::env::var("PULSE_TEST_ECHO").ok().and_then(|e| e.parse().ok()).unwrap_or(0.35);
+        let mut r = Room { ears: Ears::load(&root).unwrap(), mouth: Mouth::load(&root).unwrap(), call: Call::new(&root).unwrap(), echo };
+        let (mut cuts, mut asked) = (0, 0);
+        let answers = [
+            "Je vous écoute.", "Vous avez un message de Léa, reçu à 14 h 05.", "Rien de prévu demain, profitez-en.", "Le budget restaurants est dépassé de 14,50 €.",
+            "La carte graphique est à 71 °C, c'est normal pendant une partie.", "Marvel Rivals a eu une mise à jour hier : Luna Snow est un peu moins forte.",
+            "Il vous reste 125,50 € pour les courses jusqu'à la fin du mois.", "C'est noté.", "Je mets un rendez-vous chez le médecin vendredi à 9 h 30 ?",
+            "Vous avez joué 3 h 45 cette semaine, surtout à Fortnite.", "Là, je n'ai pas l'info, et je préfère ne rien inventer.", "Volume à 40 %.",
+        ];
+        for a in answers {
+            for (_, s) in r.play(a, a.ends_with('?'), None) {
+                cuts += usize::from(s == Step::Interrupt);
+                asked += usize::from(matches!(s, Step::Said(_)));
+            }
+        }
+        println!("écho {echo} : {} réponses, {cuts} coupures, {asked} fausses questions", answers.len());
+        assert!(cuts <= 1 && asked == 0);
+    }
+
+    /// Un appel avec les vrais modèles : ne pas s'entendre lui-même, se laisser interrompre, comprendre la suite.
+    #[test]
+    fn holds_a_call() {
+        use crate::jarvis::voice::call::{Call, Step};
+        let Ok(root) = std::env::var("PULSE_TEST_VOICE") else { return };
+        let root = std::path::PathBuf::from(root);
+        let part: Vec<f32> = std::env::var("PULSE_TEST_ECHO").ok().map(|e| e.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or(vec![0.0, 0.35]);
+        let voices: Vec<u8> = std::env::var("PULSE_TEST_WHO").ok().map(|e| e.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or(vec![4, 7]);
+        const ANSWERS: [&str; 5] = [
+            "Vous avez dépensé 74,50 € en restaurants ce mois-ci, soit 14,50 € de plus que le mois dernier.",
+            "Demain, vous avez le dentiste à 15 h, puis un dîner avec Sam à 20 h.",
+            "Tout va bien, le processeur est à 12 % et la carte graphique à 48 °C.",
+            "Votre boutique a réalisé 1 240,50 € aujourd'hui, en 18 commandes.",
+            "Oui, je vous écoute.",
+        ];
+        for echo in part {
+            let mut r = Room { ears: Ears::load(&root).unwrap(), mouth: Mouth::load(&root).unwrap(), call: Call::new(&root).unwrap(), echo };
+            for a in ANSWERS {
+                assert!(std::env::var("PULSE_TEST_SHOW").is_ok() || r.play(a, false, None).iter().all(|(_, s)| *s == Step::Silence), "il s'est entendu : {a}");
+            }
+            let long = ANSWERS[0];
+            let (mut good, mut all) = (0, 0);
+            let mut check = |ok: bool, what: &str| {
+                all += 1;
+                good += usize::from(ok);
+                if !ok {
+                    println!("      RATÉ : {what}");
+                }
+            };
+            for v in voices.iter().copied() {
+                let x = r.play(long, false, Some(("Attends, stop.", v, 1.5, false)));
+                check(x.first().map(|s| s.1 == Step::Interrupt).unwrap_or(false) && !x.iter().any(|s| matches!(s.1, Step::Said(_))), "« attends, stop » le fait taire, sans question");
+                let x = r.play("", false, Some(("Attends, stop.", v, 0.5, false)));
+                check(matches!(&x[..], [(_, Step::Hush)]), "« stop » pendant qu'il prépare sa réponse");
+                let x = r.play(long, false, Some(("Non, je voulais dire en transports, le mois dernier.", v, 1.5, false)));
+                check(matches!(&x[..], [(_, Step::Interrupt), (_, Step::Said(q))] if q.contains("transport")), "interrompu, puis question comprise");
+                let x = r.play(long, false, Some(("D'accord.", v, 2.0, false)));
+                check(x.iter().all(|s| s.1 == Step::Silence), "« d'accord » ne l'interrompt pas");
+                let x = r.play(ANSWERS[1], false, Some(("Et après-demain, j'ai quoi ?", v, 0.5, true)));
+                check(matches!(&x[..], [.., (_, Step::Said(q))] if q.to_lowercase().contains("demain") && !q.contains("Sam")), "question juste après sa réponse");
+                let x = r.play("25 € en restaurants, hier. Je l'ajoute ?", true, Some(("Oui, ajoute-le.", v, 0.15, true)));
+                check(matches!(&x[..], [.., (_, Step::Said(q))] if q.to_lowercase().contains("oui")), "« oui » tout de suite après sa question");
+                let x = r.play("", false, Some(("Combien j'ai dépensé en restaurants ce mois-ci ?", v, 0.5, false)));
+                check(matches!(&x[..], [(_, Step::Said(q))] if q.contains("restaurant")), "question simple");
+            }
+            println!("écho {echo} : {good} réussites sur {all}");
+            assert!(good * 10 >= all * 8, "écho {echo} : {good} sur {all}");
+        }
+    }
+
     /// Orthographe à laquelle la voix de synthèse des essais lit bien les nombres.
     /// Celle de Jarvis (ElevenLabs) reçoit le français normal.
     fn for_test_voice(text: &str) -> String {

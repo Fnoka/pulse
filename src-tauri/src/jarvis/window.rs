@@ -1,7 +1,10 @@
 //! La barre de Jarvis : une petite fenêtre au-dessus des autres, ouverte par un raccourci
 //! clavier même quand Pulse est caché.
 use crate::error::{AppError, AppResult};
+use crate::games;
+use parking_lot::Mutex;
 use serde_json::json;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -9,6 +12,12 @@ pub const LABEL: &str = "jarvis";
 const WIDTH: f64 = 720.0;
 const MIN_HEIGHT: f64 = 104.0;
 const MAX_HEIGHT: f64 = 680.0;
+/// Pendant un appel, la barre rangée devient une pastille : un micro ouvert doit toujours se voir.
+const PILL: LogicalSize<f64> = LogicalSize { width: 404.0, height: 78.0 };
+
+/// Milieu du bord haut de la barre, une fois rangée en pastille. L'utilisateur peut la déplacer.
+static ANCHOR: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+static TUCKED: AtomicBool = AtomicBool::new(false);
 
 pub fn is_open(app: &AppHandle) -> bool {
     app.get_webview_window(LABEL).and_then(|w| w.is_visible().ok()).unwrap_or(false)
@@ -68,23 +77,14 @@ fn show(app: &AppHandle, focus: bool) {
                 Err(e) => return log::warn!("barre Jarvis : {e}"),
             },
         };
-        if !w.is_visible().unwrap_or(false) {
+        if !w.is_visible().unwrap_or(false) && ANCHOR.lock().is_none() {
             place(&app, &w);
         }
-        #[cfg(windows)]
         if focus {
             let _ = w.show();
             let _ = w.set_focus();
-        } else if let Ok(h) = w.hwnd() {
-            crate::desktop::show_inactive(h.0 as isize);
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = w.show();
-            let _ = w.set_always_on_top(true);
-            if focus {
-                let _ = w.set_focus();
-            }
+        } else {
+            reveal(&w);
         }
         let fresh = super::on_open(&app);
         let _ = app.emit_to(LABEL, "jarvis://opened", json!({ "fresh": fresh, "voice": !focus }));
@@ -105,23 +105,88 @@ pub fn hide(app: &AppHandle) {
 
 pub fn toggle(app: &AppHandle) {
     let active = app.get_webview_window(LABEL).map(|w| is_active(&w)).unwrap_or(false);
-    if is_open(app) && active { hide(app) } else { open(app) }
+    if is_open(app) && active { tuck(app) } else { open(app) }
 }
 
-/// Clic ailleurs : on cache la barre, sauf si le focus n'a fait que changer à l'intérieur.
+/// Range la barre. Pendant un appel, elle se réduit en pastille ; en partie, rien ne reste par-dessus le jeu.
+pub fn tuck(app: &AppHandle) {
+    if !super::voice::in_call(app) || games::is_playing(app) {
+        return hide(app);
+    }
+    let Some(w) = app.get_webview_window(LABEL) else { return };
+    let mut anchor = ANCHOR.lock();
+    if anchor.is_none() {
+        // En haut de l'écran, au milieu.
+        *anchor = w.current_monitor().ok().flatten().map(|m| (m.position().x + m.size().width as i32 / 2, m.position().y + (6.0 * m.scale_factor()) as i32));
+    }
+    drop(anchor);
+    // Cachée un instant, elle rend la main à la fenêtre d'avant. La barre se redessine, puis demande sa nouvelle taille.
+    if is_active(&w) {
+        let _ = w.hide();
+    }
+    let _ = app.emit_to(LABEL, "jarvis://tuck", ());
+}
+
+/// Affiche la barre au premier plan, sans lui donner la main.
+fn reveal(w: &WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        crate::desktop::show_inactive(h.0 as isize);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = w.show();
+        let _ = w.set_always_on_top(true);
+    }
+}
+
+/// Fin de l'appel : la prochaine ouverture reprend sa place habituelle.
+pub fn undock() {
+    *ANCHOR.lock() = None;
+    TUCKED.store(false, Ordering::Relaxed);
+}
+
+/// Pastille déplacée à la souris.
+pub fn on_moved(app: &AppHandle, x: i32, y: i32) {
+    let Some(w) = app.get_webview_window(LABEL) else { return };
+    let mut anchor = ANCHOR.lock();
+    if TUCKED.load(Ordering::Relaxed) && anchor.is_some() && is_active(&w) {
+        if let Ok(s) = w.outer_size() {
+            *anchor = Some((x + s.width as i32 / 2, y));
+        }
+    }
+}
+
+/// Donne sa taille à la barre. Une fois rangée en pastille, elle s'agrandit et se réduit sur place, sans sortir de l'écran.
+fn fit(w: &WebviewWindow, size: LogicalSize<f64>) {
+    let anchor = *ANCHOR.lock();
+    if let (Some((x, y)), Ok(Some(m))) = (anchor, w.current_monitor()) {
+        let s = size.to_physical::<i32>(m.scale_factor());
+        let (left, top) = (m.position().x, m.position().y);
+        let (right, bottom) = (left + m.size().width as i32, top + m.size().height as i32);
+        let _ = w.set_position(PhysicalPosition::new((x - s.width / 2).min(right - s.width).max(left), y.min(bottom - s.height).max(top)));
+    }
+    let _ = w.set_size(size);
+}
+
+/// Clic ailleurs : on range la barre, sauf si le focus n'a fait que changer à l'intérieur.
 pub fn on_blur(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         if app.get_webview_window(LABEL).map(|w| !is_active(&w)).unwrap_or(false) && is_open(&app) {
-            hide(&app);
+            tuck(&app);
         }
     });
 }
 
-pub fn resize(app: &AppHandle, height: f64) {
+pub fn resize(app: &AppHandle, height: f64, pill: bool) {
     if let Some(w) = app.get_webview_window(LABEL) {
-        let _ = w.set_size(LogicalSize::new(WIDTH, height.clamp(MIN_HEIGHT, MAX_HEIGHT)));
+        TUCKED.store(pill, Ordering::Relaxed);
+        fit(&w, if pill { PILL } else { LogicalSize::new(WIDTH, height.clamp(MIN_HEIGHT, MAX_HEIGHT)) });
+        if pill && super::voice::in_call(app) && !games::is_playing(app) && !w.is_visible().unwrap_or(true) {
+            reveal(&w);
+        }
     }
 }
 

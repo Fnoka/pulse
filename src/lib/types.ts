@@ -117,6 +117,10 @@ export interface JarvisAnswer {
   undo: string | null;
   /** à dire à voix haute, si différent du texte affiché */
   aloud?: string | null;
+  /** un ordre vient d'être exécuté : la phrase ne doit pas être rejouée */
+  done?: boolean;
+  /** au revoir : l'appel se termine une fois la réponse dite */
+  hangUp?: boolean;
 }
 /** Ce qui partirait chez Claude, montré avant chaque envoi. */
 export interface ClaudeDraft {
