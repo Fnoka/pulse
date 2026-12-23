@@ -29,7 +29,7 @@ fn dump_table(conn: &rusqlite::Connection, sql: &str) -> AppResult<Vec<Value>> {
 /// restent dans le Gestionnaire d'identification de ce PC) et état interne (mises à jour, dernière
 /// version lancée), qui ferait croire après restauration à une connexion active ou à une mise à jour.
 fn is_portable_setting(key: &str) -> bool {
-    !["shopify.", "google.", "updater.", "app.", "jarvis.brief", "jarvis.claude", "jarvis.spend"].iter().any(|p| key.starts_with(p))
+    !["shopify.", "google.", "updater.", "app.", "jarvis.brief", "jarvis.claude", "jarvis.spend", "friends."].iter().any(|p| key.starts_with(p))
 }
 
 #[tauri::command]

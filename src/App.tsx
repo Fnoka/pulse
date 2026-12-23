@@ -6,6 +6,7 @@ import { Toasts } from "./components/ui";
 import { UpdateToast } from "./components/UpdateToast";
 import { notify } from "./hooks/data";
 import { isTauri, listen } from "./lib/ipc";
+import { useFriends } from "./lib/friends";
 import { useApp, useLive } from "./lib/store";
 import type { PageId } from "./lib/types";
 import Home from "./pages/Home";
@@ -14,6 +15,7 @@ const loaders = {
   business: () => import("./pages/Business"),
   finances: () => import("./pages/Finances"),
   agenda: () => import("./pages/Agenda"),
+  friends: () => import("./pages/Friends"),
   pc: () => import("./pages/PC"),
   media: () => import("./pages/Media"),
   settings: () => import("./pages/Settings"),
@@ -21,6 +23,7 @@ const loaders = {
 const Business = lazy(loaders.business);
 const Finances = lazy(loaders.finances);
 const Agenda = lazy(loaders.agenda);
+const Friends = lazy(loaders.friends);
 const PC = lazy(loaders.pc);
 const Media = lazy(loaders.media);
 const Settings = lazy(loaders.settings);
@@ -30,6 +33,7 @@ const VIEWS: Record<PageId, React.ComponentType> = {
   business: Business,
   finances: Finances,
   agenda: Agenda,
+  friends: Friends,
   pc: PC,
   media: Media,
   settings: Settings,
@@ -39,6 +43,7 @@ export default function App() {
   const { ready, page, load } = useApp();
   const motionMode = useApp((s) => s.ui.motion);
   const start = useLive((s) => s.start);
+  const startFriends = useFriends((s) => s.start);
   const intro = useIntro(ready);
   // L'interface est montée quand l'animation de lancement s'ouvre : ses entrées en cascade s'enchaînent.
   const shown = intro.phase === "reveal" || intro.phase === "done";
@@ -46,7 +51,8 @@ export default function App() {
   useEffect(() => {
     load();
     start();
-  }, [load, start]);
+    startFriends();
+  }, [load, start, startFriends]);
 
   // Jarvis a modifié quelque chose : les pages ouvertes se mettent à jour.
   useEffect(() => {
@@ -65,7 +71,7 @@ export default function App() {
     if (intro.phase === "done") Object.values(loaders).forEach((f) => f().catch(() => {}));
   }, [intro.phase]);
 
-  // Raccourcis clavier : Ctrl+1…7 pour naviguer.
+  // Raccourcis clavier : Ctrl+1…8 pour naviguer.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.shiftKey) return;

@@ -4,7 +4,7 @@
  * (développement de l'UI). Il n'est jamais chargé dans l'application de bureau,
  * où toutes les données viennent du backend Rust. Un bandeau le signale à l'écran.
  */
-import type { AppUsage, CalEvent, GameSession, MediaState, Snapshot, Transaction } from "./types";
+import type { FriendMessage, FriendsStatus, AppUsage, CalEvent, GameSession, MediaState, Snapshot, Transaction } from "./types";
 import { localIso, ymd } from "./format";
 
 const mem: Record<string, unknown> = {};
@@ -124,6 +124,27 @@ let games: GameSession[] = [
 ];
 let ignoredGames = 0;
 
+const frAgo = (min: number) => Date.now() - min * 60_000;
+const frOn = !new URLSearchParams(location.search).has("sansamis");
+const fr: FriendsStatus = {
+  config: { enabled: frOn, name: "Léa", aloud: false }, available: true, online: true, invites: [],
+  friends: frOn ? [
+    { id: "s", name: "Sam", state: "friend", last: "On joue ce soir ?", lastMine: false, at: frAgo(3), unread: 2 },
+    { id: "n", name: "Noé", state: "asking", last: null, lastMine: false, at: frAgo(40), unread: 0 },
+    { id: "z", name: "Zoé", state: "waiting", last: null, lastMine: false, at: frAgo(2000), unread: 0 },
+  ] : [],
+};
+const frTalk: Record<string, FriendMessage[]> = {
+  s: [
+    { id: "1", mine: true, text: "Salut ! Tu as installé Pulse ?", at: frAgo(1500), state: "delivered" },
+    { id: "2", mine: false, text: "Oui, c'est bon 👌", at: frAgo(1490), state: "delivered" },
+    { id: "3", mine: true, text: "Parfait. Je te montre Jarvis demain, tu vas voir il est drôle quand il soupire sur mes dépenses.", at: frAgo(1488), state: "delivered" },
+    { id: "4", mine: false, text: "Haha", at: frAgo(4), state: "delivered" },
+    { id: "5", mine: false, text: "On joue ce soir ?", at: frAgo(3), state: "delivered" },
+  ],
+};
+const tellFriends = () => (window as any).__emit?.("friends://changed", null);
+
 export async function previewInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   seed();
   await new Promise((r) => setTimeout(r, 120));
@@ -194,6 +215,15 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
         return { ...base, suggest: true, text: "Là, ça me dépasse. Je demande à Claude ?", by: "pulse", note: null, blocks: [] } as T;
       return { ...base, text: "1 240,50 € de ventes et 1 078,59 € de dépenses ce mois-ci. Deux commandes de plus depuis hier, et les restos débordent un peu.", by: "ai", note: null, blocks: [block("Résumé", [["Chiffre d'affaires du mois", "1 240,50 €"], ["Commandes du mois", "18"], ["Dépenses du mois", "1 078,59 €"], ["PC", "processeur à 12 %, carte graphique à 4 %, mémoire à 44 %"]], { alerts: ["Budget Restaurants dépassé : 74,50 € sur 60,00 €."] })] } as T;
     }
+    case "friends_state": return structuredClone(fr) as T;
+    case "friends_configure": fr.config = { enabled: true, name: a.name, aloud: a.aloud }; tellFriends(); return null as T;
+    case "friends_invite": fr.invites.unshift({ code: "7K2M-Q9XT-4HBN-WZ6R", until: Date.now() + 86_400_000 }); tellFriends(); return fr.invites[0].code as T;
+    case "friends_uninvite": fr.invites = []; tellFriends(); return null as T;
+    case "friends_join": return "Sam" as T;
+    case "friends_answer": fr.friends = fr.friends.flatMap((f) => (f.id !== a.id ? [f] : a.accept ? [{ ...f, state: "friend" as const }] : [])); tellFriends(); return null as T;
+    case "friends_messages": return [...(frTalk[a.id] ?? [])] as T;
+    case "friends_viewing": fr.friends.forEach((f) => { if (f.id === a.id && f.unread) { f.unread = 0; tellFriends(); } }); return null as T;
+    case "friends_send": (frTalk[a.id] ??= []).push({ id: String(Date.now()), mine: true, text: a.text, at: Date.now(), state: "sent" }); tellFriends(); return null as T;
     case "launcher_status": return { config: (mem.web ??= { browser: "", sites: [{ name: "Ma boutique", url: "https://admin.shopify.com/store/exemple" }] }), browsers: [{ id: "chrome", name: "Google Chrome" }, { id: "firefox", name: "Mozilla Firefox" }], apps: 87, games: 6 } as T;
     case "launcher_configure": mem.web = a.value; return null as T;
     case "apps_top": {

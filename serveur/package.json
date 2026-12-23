@@ -1,0 +1,11 @@
+{
+  "name": "pulse-relais",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "local": "wrangler dev --port 8787",
+    "essai": "node essais/relais.test.mjs",
+    "publier": "wrangler deploy"
+  },
+  "devDependencies": { "wrangler": "4.177.0" }
+}

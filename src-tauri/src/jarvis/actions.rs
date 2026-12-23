@@ -11,7 +11,7 @@ use crate::{
     db::Db,
     error::{AppError, AppResult},
     finance::{self, norm, Transaction, TxInput},
-    launcher, media, settings,
+    friends, launcher, media, settings,
 };
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use rusqlite::{params, params_from_iter, types::Value as Sql};
@@ -37,6 +37,8 @@ pub enum Op {
     Page(&'static str),
     Open(launcher::Entry),
     Browse(launcher::Page),
+    /// Message à un ami : (identifiant, nom, texte).
+    Tell(String, String, String),
 }
 
 /// Fiche montrée à l'écran.
@@ -405,7 +407,7 @@ pub fn prepare(db: &Db, r: Request, now: NaiveDateTime) -> AppResult<Prepared> {
         Request::Media(m) => Prepared::one("", plan("", vec![], "", Op::Media(m))),
         Request::Page(p) => Prepared::one("", plan("", vec![], "", Op::Page(p))),
         // Traités par `resolve`, qui a besoin de la liste des applications.
-        Request::Open { .. } | Request::Search { .. } | Request::Undo => Prepared::default(),
+        Request::Open { .. } | Request::Search { .. } | Request::Tell { .. } | Request::Undo => Prepared::default(),
     })
 }
 
@@ -414,6 +416,26 @@ pub fn resolve(app: &AppHandle, r: &Request) -> Option<Prepared> {
     let browse = |p: launcher::Page| plan(p.label.clone(), vec![], "Ouvrir", Op::Browse(p));
     match r {
         Request::Search { what, youtube } => Some(Prepared::one("", browse(launcher::lookup(what, *youtube)))),
+        Request::Tell { to, text } => {
+            if !friends::is_on(app) {
+                return Some(Prepared::say("Vous n'avez pas encore d'amis ici. Ça se passe dans la page Amis."));
+            }
+            let found = friends::named(app, to).unwrap_or_default();
+            let mut plans: Vec<Plan> = found
+                .into_iter()
+                .take(CHOICES)
+                .map(|(id, name)| {
+                    // La phrase dite ne contient pas le message : il ne part pas chez ElevenLabs.
+                    let said = format!("Un message pour {name}.");
+                    told(plan(name.clone(), vec![line("À", name.clone()), line("Message", format!("« {} »", shorten(text, 300)))], "Envoyer", Op::Tell(id, name, text.clone())), said, "J'envoie ?")
+                })
+                .collect();
+            Some(match plans.len() {
+                0 => Prepared::say(format!("Je n'ai pas d'ami qui s'appelle {to}.")),
+                1 => Prepared::ask(plans.remove(0)),
+                _ => Prepared { plans, exclusive: true, say: "J'en vois plusieurs. Lequel ?".into() },
+            })
+        }
         Request::Open { name, web } => {
             let mine = launcher::config(&app.state::<Db>()).sites;
             // Un site ajouté par l'utilisateur passe avant tout le reste.
@@ -654,6 +676,10 @@ pub fn execute(app: &AppHandle, op: &Op) -> AppResult<(String, Option<Undo>)> {
         Op::Browse(p) => {
             launcher::browse(app, &p.url)?;
             (if p.search { "Voilà ce que je trouve.".into() } else { format!("J'ouvre {}.", p.label) }, None)
+        }
+        Op::Tell(id, _, text) => {
+            friends::send(app, id, text)?;
+            ("C'est envoyé.".into(), None)
         }
         _ => return Err(AppError::msg("Action inconnue")),
     })

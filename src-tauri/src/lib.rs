@@ -5,6 +5,7 @@ mod db;
 mod desktop;
 mod error;
 mod finance;
+mod friends;
 mod games;
 mod google;
 mod jarvis;
@@ -169,6 +170,7 @@ pub fn run() {
             app.manage(media::MediaHandle::new());
             app.manage(jarvis::JarvisState::new());
             app.manage(launcher::LauncherState::default());
+            app.manage(friends::FriendsState::default());
             app.manage(jarvis::voice::VoiceState::new());
             app.manage(shopify::ShopifyState::new());
             app.manage(updater::UpdaterState::new(app.package_info().version.to_string()));
@@ -195,6 +197,7 @@ pub fn run() {
             google::start(handle.clone());
             jarvis::start(&handle);
             launcher::start(&handle);
+            friends::start(&handle);
             announce_update(&handle);
 
             if !start_hidden {
@@ -257,6 +260,17 @@ pub fn run() {
             apps::app_close,
             jarvis::jarvis_ask,
             jarvis::jarvis_cancel,
+            friends::friends_state,
+            friends::friends_configure,
+            friends::friends_invite,
+            friends::friends_uninvite,
+            friends::friends_join,
+            friends::friends_answer,
+            friends::friends_remove,
+            friends::friends_messages,
+            friends::friends_send,
+            friends::friends_viewing,
+            friends::friends_quit,
             launcher::launcher_status,
             launcher::launcher_refresh,
             launcher::launcher_configure,

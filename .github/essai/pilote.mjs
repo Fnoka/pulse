@@ -65,8 +65,9 @@ await step("OK Jarvis activé", async () => { const r = await voice({ wake: true
 await step("lire une phrase", () => call("voice_speak", { text: "Bonjour. Ceci est un essai de la voix." }));
 await step("lecture", () => wait(6000));
 await step("cinq réglages de voix d'affilée", async () => { await Promise.all([0.8, 0.9, 1, 1.1, 1.2].map((speed) => voice({ speed }))); await wait(8000); });
-for (const n of ["Business", "Finances", "Agenda", "PC", "Média", "Accueil", "Paramètres"]) await step(`page ${n}`, async () => { await go(n); await wait(1200); });
-for (const question of ["éteins la musique", "ouvre calculator", "va sur youtube", "ouvre un truc inconnu", "mets le thème clair", "combien j'ai dépensé ce mois-ci"]) await step(`Jarvis : ${question}`, () => call("jarvis_ask", { question }));
+await step("amis, état", () => call("friends_state"));
+for (const n of ["Business", "Finances", "Agenda", "Amis", "PC", "Média", "Accueil", "Paramètres"]) await step(`page ${n}`, async () => { await go(n); await wait(1200); });
+for (const question of ["éteins la musique", "ouvre calculator", "va sur youtube", "ouvre un truc inconnu", "j'ai des messages ?", "envoie à Sam : j'arrive", "mets le thème clair", "combien j'ai dépensé ce mois-ci"]) await step(`Jarvis : ${question}`, () => call("jarvis_ask", { question }));
 for (let i = 1; i <= 4; i++) {
   await step(`fermeture ${i}`, quit);
   await step(`relance ${i}`, async () => { await start(); await wait(9000); });

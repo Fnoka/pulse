@@ -1,8 +1,9 @@
 import { motion } from "framer-motion";
-import { Activity, ArrowLeft, Briefcase, CalendarDays, CloudDownload, Cpu, Database, Home, Info, LayoutGrid, Maximize2, Mic, Minimize2, Minus, Music2, Palette, Plug, Power, Settings, Wallet, X } from "lucide-react";
+import { Activity, ArrowLeft, Briefcase, CalendarDays, CloudDownload, Cpu, Database, Home, Info, LayoutGrid, Maximize2, MessagesSquare, Mic, Minimize2, Minus, Music2, Palette, Plug, Power, Settings, Wallet, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "../lib/ipc";
+import { useFriends, waitingFor } from "../lib/friends";
 import { useApp } from "../lib/store";
 import type { PageId, SettingsTab } from "../lib/types";
 import { Tip } from "./ui";
@@ -12,6 +13,7 @@ export const PAGES: Record<PageId, { label: string; icon: LucideIcon }> = {
   business: { label: "Business", icon: Briefcase },
   finances: { label: "Finances", icon: Wallet },
   agenda: { label: "Agenda", icon: CalendarDays },
+  friends: { label: "Amis", icon: MessagesSquare },
   pc: { label: "PC", icon: Cpu },
   media: { label: "Média", icon: Music2 },
   settings: { label: "Paramètres", icon: Settings },
@@ -125,6 +127,7 @@ export function TitleBar() {
 
 function NavButton({ id, active, onClick }: { id: PageId; active: boolean; onClick: () => void }) {
   const { label, icon: Icon } = PAGES[id];
+  const news = useFriends((s) => (id === "friends" ? waitingFor(s.status) : 0));
   return (
     <Tip label={label} side="right">
       <button className={`nav-item ${active ? "active" : ""}`} onClick={onClick} aria-label={label} aria-current={active ? "page" : undefined}>
@@ -137,6 +140,7 @@ function NavButton({ id, active, onClick }: { id: PageId; active: boolean; onCli
         <motion.span whileHover={{ scale: 1.08 }} transition={{ type: "spring", stiffness: 500, damping: 25 }} style={{ display: "grid", zIndex: 1 }}>
           <Icon size={20} strokeWidth={1.8} />
         </motion.span>
+        {news > 0 && <span className="nav-badge num" aria-label={`${news} à voir`}>{news > 9 ? "9+" : news}</span>}
       </button>
     </Tip>
   );

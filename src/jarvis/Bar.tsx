@@ -20,6 +20,9 @@ interface Exchange {
 const IDEAS = ["L'actu de mes stats", "Combien en restaurants ce mois-ci ?", "Qu'est-ce que j'ai demain ?"];
 const GAME_IDEAS = ["Derniers buffs et nerfs", "État du PC", "L'actu de mes stats"];
 
+/** Bloc des messages d'amis, écrit par Pulse. */
+const MESSAGES = "Messages non lus";
+
 function Data({ block }: { block: JarvisBlock }) {
   return (
     <div className="jv-block">
@@ -52,7 +55,7 @@ function Data({ block }: { block: JarvisBlock }) {
 function Reply({ x, last, onClaude, onConfirm, onDrop, onUndo }: { x: Exchange; last: boolean; onClaude?: () => void; onConfirm: (id?: string) => void; onDrop: () => void; onUndo: () => void }) {
   const a = x.answer;
   // Sans IA pour les résumer, les notes d'un jeu sont la réponse : elles s'affichent d'emblée.
-  const [open, setOpen] = useState(() => !!a && last && a.by === "pulse" && a.blocks.some((b) => b.excerpt));
+  const [open, setOpen] = useState(() => !!a && last && a.by === "pulse" && a.blocks.some((b) => b.excerpt || b.title === MESSAGES));
   if (!a) return x.error ? <div className="jv-answer jv-error">{x.error}</div> : null;
   const useful = a.blocks.filter((b) => b.lines.length || b.excerpt || b.alerts.length);
   return (
@@ -100,8 +103,8 @@ function Reply({ x, last, onClaude, onConfirm, onDrop, onUndo }: { x: Exchange; 
   );
 }
 
-/** Réponse à un ordre, et non à une question : Claude n'a rien à y ajouter. */
-const isAction = (a?: JarvisAnswer) => !!a && a.by === "pulse" && !a.suggest && a.blocks.length === 0;
+/** Réponse à un ordre, et non à une question : Claude n'a rien à y ajouter. Les messages d'amis ne le regardent pas. */
+const isAction = (a?: JarvisAnswer) => !!a && a.by === "pulse" && !a.suggest && (a.blocks.length === 0 || a.blocks[0].title === MESSAGES);
 
 /** Barres qui suivent le niveau du micro. */
 function Meter({ level }: { level: number }) {
@@ -116,6 +119,7 @@ function Meter({ level }: { level: number }) {
 
 /** Ce que Jarvis dit : sa réponse, et ce qu'il attend. Claude ne part jamais sans un clic. */
 function aloud(a: JarvisAnswer, claude: boolean) {
+  if (a.aloud) return a.aloud;
   // La phrase dit déjà tout ce qui va changer : on peut répondre « oui » sans regarder l'écran.
   if (a.actions.length) return a.actions.some((c) => c.danger) && !a.exclusive ? `${a.text} Il me faut un clic.` : a.text;
   return a.suggest && claude && !a.text.includes("Claude") ? `${a.text} Claude saura peut-être, d'un clic.` : a.text;

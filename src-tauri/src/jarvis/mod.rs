@@ -25,7 +25,7 @@ pub mod window;
 use crate::{
     db::Db,
     error::{AppError, AppResult},
-    games, settings,
+    friends, games, settings,
 };
 use chrono::{Datelike, Local, Timelike};
 use facts::Block;
@@ -127,6 +127,8 @@ pub struct Answer {
     pub exclusive: bool,
     /// Action déjà faite, annulable avec cet identifiant.
     pub undo: Option<String>,
+    /// Texte à dire à voix haute, s'il diffère de celui affiché.
+    pub aloud: Option<String>,
 }
 
 fn config(db: &Db) -> Config {
@@ -641,6 +643,18 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
             None => {}
         }
     }
+    // Messages d'amis : lus par Pulse, jamais transmis à une IA.
+    if command::asks_messages(question) {
+        if !friends::is_on(app) {
+            return Ok(Some(say("Vous n'avez pas encore d'amis ici. Ça se passe dans la page Amis.".into())));
+        }
+        let (text, list, aloud) = friends::news(app)?;
+        let mut b = Block::new("Messages non lus");
+        for (name, t) in list {
+            b.line(name, t);
+        }
+        return Ok(Some(Answer { blocks: if b.lines.is_empty() { vec![] } else { vec![b] }, aloud, ..say(text) }));
+    }
     let now = Local::now().naive_local();
     let mut asked = command::parse(question, now.date());
     let order = command::wants_action(question);
@@ -717,8 +731,10 @@ pub async fn jarvis_action_confirm(app: AppHandle, id: Option<String>) -> AppRes
         return Err(AppError::msg("C'est trop vieux, redemandez-moi."));
     }
     let (text, undo) = run_plans(&app, &chosen)?;
-    if let Some(t) = st.turns.lock().last_mut() {
-        t.answer = text.clone();
+    if !chosen.iter().any(|p| matches!(p.op, actions::Op::Tell(..))) {
+        if let Some(t) = st.turns.lock().last_mut() {
+            t.answer = text.clone();
+        }
     }
     *st.last_used.lock() = Some(Instant::now());
     Ok(json!({ "text": text, "undo": undo }))
@@ -752,7 +768,11 @@ pub async fn jarvis_ask(app: AppHandle, question: String) -> AppResult<Option<An
         } => r?,
         _ = st.cancel.notified() => return Ok(None),
     };
-    remember(&st, Turn { question, answer: answer.text.clone(), calls, blocks: answer.blocks.clone() });
+    // Ce qu'on écrit à un ami, et ce qu'il écrit, n'entre pas dans la mémoire relue par l'IA.
+    let private = command::asks_messages(&question) || command::parse(&question, Local::now().date_naive()).iter().any(|r| matches!(r, command::Request::Tell { .. }));
+    if !private {
+        remember(&st, Turn { question, answer: answer.text.clone(), calls, blocks: answer.blocks.clone() });
+    }
     Ok(Some(answer))
 }
 

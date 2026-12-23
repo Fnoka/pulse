@@ -15,7 +15,7 @@ Application de bureau native : activité Shopify, finances personnelles, agenda,
 
 ```
 src/                    interface React
-  pages/                Home, Business, Finances, Agenda, PC, Media, Settings
+  pages/                Home, Business, Finances, Agenda, Friends, PC, Media, Settings
   components/           verre, graphiques, contrôles, lecteur
   lib/                  IPC, état global, formats, catalogues, démo (signalée)
 src-tauri/src/
@@ -26,6 +26,7 @@ src-tauri/src/
   shopify.rs            client credentials / jeton, GraphQL Admin, ShopifyQL, repli commandes
   jarvis/               assistant : consultations, contrôle des chiffres, Ollama, Steam, barre
   apps.rs, games.rs     applications gourmandes, mode jeu (desktop.rs : fenêtres Windows)
+  friends/              amis : chiffrement, conversations, connexion au relais
   launcher.rs           ouverture d'applications, de jeux et de sites
   system/               sysinfo + PDH/DXGI/D3DKMT (win.rs)
   media/                GlobalSystemMediaTransportControls + Core Audio (win.rs)
@@ -97,6 +98,16 @@ Top 5 par processeur, mémoire ou carte graphique, regroupé par application (me
 - **Avec ses propres mots** : des familles de mots sont reconnues sans IA (« éteins », « coupe », « stoppe »…). Si la phrase reste inconnue, l'IA locale choisit une intention dans une liste fermée ; Pulse vérifie et agit.
 - **Applications, jeux et sites** : menu Démarrer, bibliothèques Steam, sites connus ou ajoutés dans les réglages, sinon une recherche. Navigateur au choix. Seuls des éléments trouvés sur le PC sont lancés, jamais une commande dictée.
 - **Accord vocal exclu** : un envoi à Claude demande toujours un clic.
+
+### Amis et messages
+Désactivé tant qu'un nom n'est pas choisi dans la page Amis.
+- **Ajout** : l'un crée un code de 80 bits (24 h, une seule fois), l'autre le tape, le premier confirme. Les clés publiques s'échangent chiffrées avec ce code ; le relais n'en voit que l'empreinte.
+- **Messages** : chiffrés de bout en bout (X25519, XChaCha20-Poly1305), sans confidentialité persistante : une clé volée permettrait de relire les anciens messages interceptés. Clés privées dans le coffre-fort de Windows. Gardés 30 jours au plus par le relais pour un absent, effacés dès réception.
+- **Ce que voit le relais** : des identifiants aléatoires, qui écrit à qui, quand, et la taille. Ni nom, ni texte.
+- **Jarvis** : « envoie à Sam : j'arrive » (avec validation), « j'ai des messages ? ». Le texte d'un ami n'est jamais donné à une IA ; il n'est lu à voix haute, donc envoyé à ElevenLabs, que si l'option est activée.
+- **Pendant une partie** : aucune notification, un résumé après.
+
+**Relais** (`serveur/`) : Cloudflare Workers et un Durable Object SQLite. `npm run essai` le teste sur le moteur de Cloudflare, en local ; `npm run publier` le met en ligne. Son adresse est dans `src-tauri/src/friends/link.rs`.
 
 ### Mode jeu
 Un jeu est reconnu après 10 s en plein écran s'il vient d'une bibliothèque connue (Steam, Epic, Xbox…) ou s'il utilise au moins 15 % de la carte graphique ; navigateurs et lecteurs vidéo sont exclus. Les parties de plus de 2 minutes sont enregistrées avec durée, usage moyen et température maximale de la carte graphique. Les mises à jour automatiques attendent la fin de la partie. Un jeu en mode fenêtré n'est pas détecté.

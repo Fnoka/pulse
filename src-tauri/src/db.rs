@@ -61,6 +61,37 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX IF NOT EXISTS idx_games_start ON game_sessions(started_at);
     "#,
+    // v3 : amis et messages
+    r#"
+    CREATE TABLE IF NOT EXISTS friends (
+        id    TEXT PRIMARY KEY,
+        name  TEXT NOT NULL,
+        key   TEXT NOT NULL,
+        state TEXT NOT NULL,
+        at    INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS friend_messages (
+        id     TEXT NOT NULL,
+        friend TEXT NOT NULL,
+        mine   INTEGER NOT NULL,
+        text   TEXT NOT NULL,
+        at     INTEGER NOT NULL,
+        state  TEXT NOT NULL,
+        seen   INTEGER NOT NULL,
+        PRIMARY KEY (friend, mine, id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_friend_messages ON friend_messages(friend, at);
+    CREATE TABLE IF NOT EXISTS friend_outbox (
+        n      INTEGER PRIMARY KEY AUTOINCREMENT,
+        friend TEXT NOT NULL,
+        body   TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS friend_invites (
+        lookup TEXT PRIMARY KEY,
+        code   TEXT NOT NULL,
+        until  INTEGER NOT NULL
+    );
+    "#,
 ];
 
 impl Db {

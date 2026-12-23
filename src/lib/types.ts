@@ -1,6 +1,6 @@
 /** Sous-catégories des Paramètres, affichées dans la barre latérale. */
 export type SettingsTab = "look" | "home" | "jarvis" | "voice" | "links" | "system" | "updates" | "data" | "about";
-export type PageId = "home" | "business" | "finances" | "agenda" | "pc" | "media" | "settings";
+export type PageId = "home" | "business" | "finances" | "agenda" | "friends" | "pc" | "media" | "settings";
 
 export interface CpuInfo {
   name: string;
@@ -115,6 +115,8 @@ export interface JarvisAnswer {
   exclusive: boolean;
   /** action déjà faite, annulable */
   undo: string | null;
+  /** à dire à voix haute, si différent du texte affiché */
+  aloud?: string | null;
 }
 /** Ce qui partirait chez Claude, montré avant chaque envoi. */
 export interface ClaudeDraft {
@@ -336,4 +338,30 @@ export interface LauncherStatus {
   browsers: { id: string; name: string }[];
   apps: number;
   games: number;
+}
+
+export interface Friend {
+  id: string;
+  name: string;
+  /** waiting : il doit confirmer · asking : à moi de confirmer · gone : plus amis */
+  state: "waiting" | "asking" | "friend" | "gone";
+  last: string | null;
+  lastMine: boolean;
+  at: number;
+  unread: number;
+}
+export interface FriendMessage {
+  id: string;
+  mine: boolean;
+  text: string;
+  at: number;
+  state: "waiting" | "sent" | "delivered" | "failed";
+}
+export interface FriendsStatus {
+  config: { enabled: boolean; name: string; aloud: boolean };
+  /** le serveur existe pour cette version */
+  available: boolean;
+  online: boolean;
+  friends: Friend[];
+  invites: { code: string; until: number }[];
 }

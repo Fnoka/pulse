@@ -50,6 +50,8 @@ pub enum Request {
     Open { name: String, web: bool },
     /// Recherche sur internet, ou sur YouTube.
     Search { what: String, youtube: bool },
+    /// Message à un ami.
+    Tell { to: String, text: String },
     Undo,
 }
 
@@ -459,6 +461,9 @@ fn parse_one(q: &str, today: NaiveDate) -> Option<Request> {
     if is(&p, &["combien", "quand", "pourquoi", "quel", "quelle", "quels", "quelles"]) {
         return None;
     }
+    if let Some(t) = tell(q) {
+        return Some(t);
+    }
     if let Some(m) = media(&p) {
         return Some(Request::Media(m));
     }
@@ -679,6 +684,25 @@ fn launch(q: &str, p: &str) -> Option<Request> {
     Some(Request::Open { name, web: site })
 }
 
+/// « Envoie à Sam : j'arrive », « dis à Sam que j'arrive », « écris un message à Sam j'arrive ».
+fn tell(q: &str) -> Option<Request> {
+    re!(TELL, r"(?i)^\s*(?:ok\s+)?(?:jarvis\s*,?\s+)?(?:(?:est-ce que\s+)?tu peux\s+|peux-tu\s+|je veux\s+|je voudrais\s+)?(?:envoie[sz]?|envoyer|envoi|écri[st]|ecri[st]|écrire|ecrire|di[st]|dire|réponds?|reponds?|répondre|repondre|préviens|previens|prévenir|prevenir)(?:-lui)?\s+(?:(?:un|le|ce)\s+(?:petit\s+)?(?:message|mot|texto|sms)\s+)?(?:à|a|au|aux|pour)?\s*(.+)$");
+    re!(SPLIT, r"(?i)\s*(?::|»|,)\s*|\s+(?:que|qu['’])\s*|\s+(?:un message|le message|ce message)\s*:?\s*");
+    let rest = TELL.captures(q.trim())?.get(1)?.as_str().trim().to_string();
+    let m = SPLIT.find(&rest)?;
+    let (to, text) = (rest[..m.start()].trim(), rest[m.end()..].trim());
+    let text = text.trim_matches(|c: char| matches!(c, '«' | '»' | '"' | '“' | '”' | ' ')).trim();
+    // Un prénom, pas une phrase ; et jamais « dis-moi que… ».
+    let ok = !to.is_empty() && to.split_whitespace().count() <= 3 && !["moi", "lui", "nous", "toi", "vous"].contains(&norm(to).as_str());
+    (ok && !text.is_empty()).then(|| Request::Tell { to: to.into(), text: text.into() })
+}
+
+/// « J'ai des messages ? », « quoi de neuf côté messages ». Lu par Pulse, jamais donné à l'IA.
+pub fn asks_messages(q: &str) -> bool {
+    let p = flat(q);
+    is(&p, &["message", "messages"]) && !starts(&p, SWITCH) && (is(&p, &["ai", "ai-je", "recu", "nouveau", "nouveaux", "lis", "lire", "lis-moi", "montre", "quels", "non lus", "a ecrit"]) || p.split_whitespace().count() <= 3)
+}
+
 fn page(p: &str) -> Option<&'static str> {
     if !(like(p, &["ouvr", "retourn"]) || is(p, &["va", "aller"]) || (like(p, &["affich", "montr"]) && is(p, &["page"]))) || is(p, &["site", "internet", "google", "application", "windows"]) {
         return None;
@@ -690,6 +714,7 @@ fn page(p: &str) -> Option<&'static str> {
         ("agenda", &["agenda", "planning", "calendrier"]),
         ("pc", &["pc"]),
         ("media", &["media", "musique"]),
+        ("friends", &["amis", "messages"]),
         ("settings", &["parametres", "reglages"]),
     ];
     PAGES.iter().find(|(_, k)| is(p, k)).map(|(id, _)| *id)
@@ -1013,6 +1038,27 @@ mod tests {
         assert_eq!(p("cherche des recettes de crêpes sur internet"), Some(Request::Search { what: "recettes de crêpes".into(), youtube: false }));
         assert_eq!(p("cherche lofi hip hop sur YouTube"), Some(Request::Search { what: "lofi hip hop".into(), youtube: true }));
         assert_eq!(p("nettoie mon PC"), None);
+        for (q, to, text) in [
+            ("Envoie à Sam : j'arrive", "Sam", "j'arrive"),
+            ("Jarvis, dis à Sam que j'arrive dans 5 minutes", "Sam", "j'arrive dans 5 minutes"),
+            ("envoie un message à Léa Martin : on joue ce soir ?", "Léa Martin", "on joue ce soir ?"),
+            ("tu peux écrire à Sam que c'est bon", "Sam", "c'est bon"),
+            ("Préviens Sam que je suis en retard, désolé", "Sam", "je suis en retard, désolé"),
+            ("réponds à Sam : ouais, mets la musique", "Sam", "ouais, mets la musique"),
+        ] {
+            assert_eq!(p(q), Some(Request::Tell { to: to.into(), text: text.into() }), "{q}");
+        }
+        // Pas des messages : une question, une remarque, un ordre ordinaire.
+        for q in ["dis-moi que tout va bien", "dis-moi combien j'ai dépensé", "envoie Discord", "écris-moi un poème", "dis bonjour"] {
+            assert!(!matches!(p(q), Some(Request::Tell { .. })), "{q}");
+        }
+        for q in ["J'ai des messages ?", "lis mes messages", "nouveaux messages", "est-ce que j'ai reçu un message", "Messages ?"] {
+            assert!(asks_messages(q), "{q}");
+        }
+        for q in ["ouvre les messages", "combien j'ai dépensé", "envoie un message à Sam : ok"] {
+            assert!(!asks_messages(q), "{q}");
+        }
+        assert_eq!(p("ouvre mes messages"), Some(Request::Page("friends")));
         assert_eq!(p("ouvre l'agenda"), Some(Request::Page("agenda")));
         assert_eq!(p("ouvre les paramètres"), Some(Request::Page("settings")));
     }
