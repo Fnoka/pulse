@@ -130,6 +130,17 @@ if (process.env.PULSE_VOIX) {
   });
   await step("appel, suite de la conversation", async () => { await play("transports"); await answer("transport"); const f = look(true); await silent(); return expect(f.visible && !f.active && f.l > 600, "barre agrandie", f); });
   await step("appel, la pastille revient seule", async () => { await until("pastille", async () => (await bar.locator(".jv-pill").count()) === 1, 20000); await wait(400); const f = look(); return expect(f.visible && f.l < 500, "pastille", f); });
+  await step("appel, agrandir puis Échap", async () => {
+    await call("jarvis_open");
+    await until("barre", async () => (await bar.locator("form").count()) === 1);
+    await wait(800);
+    const big = look();
+    await bar.keyboard.press("Escape");
+    await until("pastille", async () => (await bar.locator(".jv-pill").count()) === 1);
+    await wait(800);
+    const small = look();
+    return expect(big.active && big.l > 600 && small.visible && !small.active && small.l < 500, "Échap", { big, small });
+  });
   await step("appel, micro coupé", async () => {
     const n = (await talk()).length;
     await call("voice_call_mute", { muted: true });

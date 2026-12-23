@@ -91,14 +91,18 @@ fn show(app: &AppHandle, focus: bool) {
     });
 }
 
+fn conceal(w: &WebviewWindow) {
+    let _ = w.hide();
+    // Affichée sans la main, la fenêtre échappe au suivi de Tauri : on la cache aussi directement.
+    #[cfg(windows)]
+    if let Ok(h) = w.hwnd() {
+        crate::desktop::hide_window(h.0 as isize);
+    }
+}
+
 pub fn hide(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(LABEL) {
-        let _ = w.hide();
-        // Affichée sans la main, la fenêtre échappe au suivi de Tauri : on la cache aussi directement.
-        #[cfg(windows)]
-        if let Ok(h) = w.hwnd() {
-            crate::desktop::hide_window(h.0 as isize);
-        }
+        conceal(&w);
     }
     super::on_hide(app);
 }
@@ -122,7 +126,7 @@ pub fn tuck(app: &AppHandle) {
     drop(anchor);
     // Cachée un instant, elle rend la main à la fenêtre d'avant. La barre se redessine, puis demande sa nouvelle taille.
     if is_active(&w) {
-        let _ = w.hide();
+        conceal(&w);
     }
     let _ = app.emit_to(LABEL, "jarvis://tuck", ());
 }

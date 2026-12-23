@@ -29,8 +29,8 @@ const KEPT: usize = secs(70);
 const RISE: f32 = 1.35;
 const LEAD: usize = 7 * BLOCK;
 const BURST: usize = secs(75);
-/// Une phrase quatre fois moins forte que d'habitude vient d'ailleurs (télévision, autre pièce).
-const FAR: f32 = 0.22;
+/// Une phrase cinq fois moins forte que d'habitude vient d'ailleurs (chanson, télévision, autre pièce).
+const FAR: f32 = 0.2;
 
 #[derive(Debug, PartialEq)]
 pub enum Step {
@@ -275,11 +275,23 @@ impl Call {
         if !worth(&text, asking) && words(&text).iter().any(|w| STOPS.contains(&w.as_str())) {
             return Step::Hush;
         }
-        if !worth(&text, asking) || (self.levels.len() >= 3 && level < median(&self.levels) * FAR) {
+        if !worth(&text, asking) || self.is_far(level) {
             return Step::Silence;
         }
-        keep(&mut self.levels, level, 5);
+        keep(&mut self.levels, level, 6);
         Step::Said(text)
+    }
+
+    /// Voix lointaine ? Comparée au deuxième plus fort niveau récent : un éclat de voix ne fausse pas tout.
+    fn is_far(&mut self, level: f32) -> bool {
+        let mut v: Vec<f32> = self.levels.iter().copied().collect();
+        v.sort_by(|a, b| b.total_cmp(a));
+        let far = v.get(1).map(|usual| level < usual * FAR).unwrap_or(false);
+        if far {
+            // Quelqu'un qui s'est éloigné du micro finit par être entendu.
+            self.levels.iter_mut().for_each(|x| *x *= 0.85);
+        }
+        far
     }
 }
 
