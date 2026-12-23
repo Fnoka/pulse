@@ -1,11 +1,17 @@
-//! Moteurs de reconnaissance et de synthèse, sur le processeur uniquement.
+//! Reconnaissance vocale, sur le processeur uniquement.
 use super::audio::Sound;
-use super::models::{EARS, MOUTH};
+use super::models::EARS;
+#[cfg(test)]
+use super::models::MOUTH;
 use crate::error::{AppError, AppResult};
-use sherpa_onnx::{GenerationConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineTts, OfflineTtsConfig};
+use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig};
+#[cfg(test)]
+use sherpa_onnx::{GenerationConfig, OfflineTts, OfflineTtsConfig};
 use std::path::Path;
 
 pub struct Ears(OfflineRecognizer);
+/// Voix de synthèse des essais.
+#[cfg(test)]
 pub struct Mouth(OfflineTts);
 
 /// La moitié des cœurs au plus : le jeu ou l'application en cours garde l'autre.
@@ -37,6 +43,7 @@ impl Ears {
     }
 }
 
+#[cfg(test)]
 impl Mouth {
     pub fn load(root: &Path) -> AppResult<Self> {
         if !MOUTH.installed(root) {
@@ -73,6 +80,7 @@ impl Mouth {
 }
 
 /// Même volume perçu d'une phrase à l'autre.
+#[cfg(test)]
 fn level(s: &mut [f32]) {
     let rms = (s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32).sqrt();
     if rms > 1e-4 {
@@ -124,6 +132,13 @@ mod tests {
         assert!(alone, "sans question, l'écoute doit s'arrêter d'elle-même");
     }
 
+    /// Orthographe à laquelle la voix de synthèse des essais lit bien les nombres.
+    /// Celle de Jarvis (ElevenLabs) reçoit le français normal.
+    fn for_test_voice(text: &str) -> String {
+        let t = text.replace("quatre-vingts", "quatrevingt").replace("quatre-vingt-", "quatrevingt ");
+        regex::Regex::new(r"\b(dix|vingt|trente|quarante|cinquante)-").unwrap().replace_all(&t, "$1 ").into_owned()
+    }
+
     /// Aller-retour réel, si les modèles sont là : PULSE_TEST_VOICE=<dossier des modèles>.
     /// La voix lit, la reconnaissance réécoute : les chiffres doivent ressortir intacts.
     #[test]
@@ -144,7 +159,7 @@ mod tests {
             let ok = (0..3).any(|_| {
                 let mut back = String::new();
                 for s in spoken::sentences(text) {
-                    back += &heard::correct(&ears.hear(&mouth.say(&spoken::spoken(&s), 6, 1.0).unwrap()), &[]);
+                    back += &heard::correct(&ears.hear(&mouth.say(&for_test_voice(&spoken::spoken(&s)), 6, 1.0).unwrap()), &[]);
                 }
                 println!("{text}\n   -> {back}");
                 let got = norm(&back).replace(['\u{a0}', '\u{202f}'], " ").replace(" h ", "h").replace("€", "").replace(':', "h");
@@ -156,7 +171,7 @@ mod tests {
             let t = std::time::Instant::now();
             let same = |a: &str| norm(a).replace([' ', '?', '.', ','], "").replace("restaurants", "restaurant");
             let ok = (0..3).any(|_| {
-                let back = heard::correct(&ears.hear(&mouth.say(&spoken::spoken(q), 7, 1.0).unwrap()), &[]);
+                let back = heard::correct(&ears.hear(&mouth.say(&for_test_voice(&spoken::spoken(q)), 7, 1.0).unwrap()), &[]);
                 println!("{q} -> {back} ({:?})", t.elapsed());
                 same(&back) == same(q)
             });

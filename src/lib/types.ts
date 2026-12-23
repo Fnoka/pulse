@@ -144,12 +144,14 @@ export interface VoiceConfig {
   wakeInGame: boolean;
   mic: string;
   reply: boolean;
-  voice: number;
+  /** voix ElevenLabs */
+  voiceId: string;
+  voiceName: string;
+  /** modèle rapide plutôt que le plus naturel */
+  fast: boolean;
   speed: number;
   volume: number;
   duck: boolean;
-  online: boolean;
-  onlineVoice: string;
 }
 export interface VoiceStatus {
   config: VoiceConfig;
@@ -157,7 +159,7 @@ export interface VoiceStatus {
   installing: boolean;
   bytes: number;
   mics: { id: string; name: string }[];
-  onlineKey: boolean;
+  hasKey: boolean;
   wakeOn: boolean;
   wakeError: string | null;
 }

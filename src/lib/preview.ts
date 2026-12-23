@@ -133,13 +133,13 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "settings_set": mem[a.key] = a.value; return null as T;
     case "system_snapshot": return snapshot() as T;
     case "voice_status": return {
-      config: (mem.voice ??= { enabled: true, wake: false, wakeInGame: true, mic: "", reply: true, voice: 6, speed: 1, volume: 0.9, duck: true, online: false, onlineVoice: "" }),
-      installed: !new URLSearchParams(location.search).has("sansvoix"), installing: false, bytes: 617026209, mics: [{ id: "a", name: "Micro (USB)" }], onlineKey: !!mem.voiceKey, wakeOn: !!(mem.voice as any).wake, wakeError: null,
+      config: (mem.voice ??= { enabled: true, wake: false, wakeInGame: true, mic: "", reply: true, voiceId: "", voiceName: "", fast: false, speed: 1, volume: 0.9, duck: true }),
+      installed: !new URLSearchParams(location.search).has("sansvoix"), installing: false, bytes: 488251891, mics: [{ id: "a", name: "Micro (USB)" }], hasKey: !!mem.voiceKey, wakeOn: !!(mem.voice as any).wake, wakeError: null,
     } as T;
     case "voice_configure": mem.voice = a.value; return null as T;
     case "voice_test_mic": await new Promise((r) => setTimeout(r, 1200)); return "Jarvis, donne-moi l'actu de mes stats." as T;
-    case "voice_online_key": mem.voiceKey = a.key; return null as T;
-    case "voice_online_voices": return [{ id: "x1", name: "Voix d'exemple" }] as T;
+    case "voice_key": mem.voiceKey = a.key; return null as T;
+    case "voice_choose": await new Promise((r) => setTimeout(r, 600)); Object.assign(mem.voice as object, { voiceId: a.id, voiceName: "Voix d'exemple" }); return "Voix d'exemple" as T;
     case "voice_take": { const q = (window as any).__heard ?? null; (window as any).__heard = null; return q as T; }
     case "jarvis_context": return { game: new URLSearchParams(location.search).has("jeu") ? "Marvel Rivals" : null, claude: true } as T;
     case "jarvis_status": return {

@@ -1,4 +1,4 @@
-//! Texte écrit → texte prononçable. La voix locale lit mal les chiffres et les symboles :
+//! Texte écrit → texte prononçable. Selon le modèle, une voix hésite sur les chiffres et les symboles :
 //! on les écrit donc en toutes lettres, comme on les dirait.
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
@@ -10,22 +10,20 @@ const TENS: [&str; 7] = ["", "", "vingt", "trente", "quarante", "cinquante", "so
 fn below_100(n: u64) -> String {
     match n {
         0..=16 => UNITS[n as usize].into(),
-        17..=19 => format!("dix {}", UNITS[n as usize - 10]),
+        17..=19 => format!("dix-{}", UNITS[n as usize - 10]),
         20..=69 => match n % 10 {
             0 => TENS[n as usize / 10].into(),
             1 => format!("{} et un", TENS[n as usize / 10]),
-            u => format!("{} {}", TENS[n as usize / 10], UNITS[u as usize]),
+            u => format!("{}-{}", TENS[n as usize / 10], UNITS[u as usize]),
         },
         71 => "soixante et onze".into(),
         70..=79 => format!("soixante-{}", below_100(n - 60)),
-        80 => "quatrevingt".into(),
-        _ => format!("quatrevingt {}", below_100(n - 80)),
+        80 => "quatre-vingts".into(),
+        _ => format!("quatre-vingt-{}", below_100(n - 80)),
     }
 }
 
 /// Nombre entier en toutes lettres.
-/// L'orthographe est choisie pour l'oreille : essais à l'appui, la voix coupe « soixante quatorze »
-/// en deux nombres mais lit bien « soixante-quatorze », « quatrevingt cinq » et « dix huit ».
 pub fn number(n: u64) -> String {
     let join = |head: String, rest: u64| if rest == 0 { head } else { format!("{head} {}", number(rest)) };
     match n {
@@ -41,9 +39,9 @@ pub fn number(n: u64) -> String {
         }
         1000..=999_999 => {
             let k = n / 1000;
-// « deux cent mille » : pas de s devant « mille ».
+            // « deux cent mille », « quatre-vingt mille » : pas de s devant « mille ».
             let head = number(k);
-            let head = if head.ends_with("cents") { head.trim_end_matches('s').to_string() } else { head };
+            let head = if head.ends_with("cents") || head.ends_with("vingts") { head.trim_end_matches('s').to_string() } else { head };
             join(if k == 1 { "mille".into() } else { format!("{head} mille") }, n % 1000)
         }
         1_000_000..=999_999_999 => {
@@ -106,7 +104,7 @@ re!(HOURS, r"\b(\d+){S}h\b");
 re!(UNIT, r"([+\-−]?){NUM}{S}(°C|Go|Mo|To|GHz|MHz|Mb/s|kb/s|min|ms|s|j)(?:[^\p{{L}}\d]|$)");
 re!(VERSION, r"\b(\d+)\.(\d+)\b");
 re!(PLAIN, r"([+\-−]?){NUM}(?:{S}(\p{{L}}+))?");
-re!(ACRONYM, r"\b(PC|CPU|GPU|RAM|SSD|IA|CSV|FPS|max|min|vs|n°)\b");
+re!(ACRONYM, r"\b(CPU|GPU|RAM|SSD|FPS|max|min|vs|n°)\b");
 
 re!(SPACES, r"\s+");
 re!(LOOSE, r" ([,.])");
@@ -193,13 +191,10 @@ pub fn spoken(text: &str) -> String {
     });
     let t = ACRONYM.replace_all(&t, |c: &Captures| {
         match &c[1] {
-            "PC" => "pé cé",
             "CPU" => "processeur",
             "GPU" => "carte graphique",
             "RAM" => "mémoire vive",
             "SSD" => "disque",
-            "IA" => "i a",
-            "CSV" => "cé esse vé",
             "FPS" => "images par seconde",
             "max" => "maximum",
             "min" => "minimum",
@@ -257,9 +252,9 @@ mod tests {
     #[test]
     fn writes_numbers() {
         for (n, w) in [
-            (0, "zéro"), (17, "dix sept"), (21, "vingt et un"), (70, "soixante-dix"), (71, "soixante et onze"), (77, "soixante-dix sept"), (80, "quatrevingt"),
-            (81, "quatrevingt un"), (91, "quatrevingt onze"), (99, "quatrevingt dix neuf"), (100, "cent"), (200, "deux cents"), (201, "deux cent un"),
-            (1000, "mille"), (1240, "mille deux cent quarante"), (2026, "deux mille vingt six"), (3000, "trois mille"), (80_000, "quatrevingt mille"), (200_000, "deux cent mille"),
+            (0, "zéro"), (17, "dix-sept"), (21, "vingt et un"), (70, "soixante-dix"), (71, "soixante et onze"), (77, "soixante-dix-sept"), (80, "quatre-vingts"),
+            (81, "quatre-vingt-un"), (91, "quatre-vingt-onze"), (99, "quatre-vingt-dix-neuf"), (100, "cent"), (200, "deux cents"), (201, "deux cent un"),
+            (1000, "mille"), (1240, "mille deux cent quarante"), (2026, "deux mille vingt-six"), (3000, "trois mille"), (80_000, "quatre-vingt mille"), (200_000, "deux cent mille"),
             (3_300, "trois mille trois cents"), (13_420, "treize mille quatre cent vingt"), (1_000_000, "un million"), (2_500_000, "deux millions cinq cent mille"),
         ] {
             assert_eq!(number(n), w);
@@ -270,18 +265,18 @@ mod tests {
     fn speaks_like_a_person() {
         for (t, w) in [
             ("1\u{a0}240,50\u{a0}€ ce mois-ci", "mille deux cent quarante euros cinquante ce mois-ci"),
-            ("+24,50 € (+49,0 %)", "plus vingt quatre euros cinquante, plus quarante neuf pour cent"),
+            ("+24,50 € (+49,0 %)", "plus vingt-quatre euros cinquante, plus quarante-neuf pour cent"),
             ("0,50 €, 1 € et 1\u{202f}000\u{202f}000 €", "cinquante centimes, un euro et un million d'euros"),
             ("-12,4 % ; 0,05 %", "moins douze virgule quatre pour cent, zéro virgule zéro cinq pour cent"),
             ("à 14:05, puis 21:00", "à quatorze heures cinq, puis vingt et une heures"),
-            ("Vous avez joué 1 h 24.", "Vous avez joué une heure vingt quatre."),
-            ("48 °C, 3,1 Go sur 7,8 Go", "quarante huit degrés, trois virgule un gigaoctets sur sept virgule huit gigaoctets"),
-            ("45 min.", "quarante cinq minutes."),
+            ("Vous avez joué 1 h 24.", "Vous avez joué une heure vingt-quatre."),
+            ("48 °C, 3,1 Go sur 7,8 Go", "quarante-huit degrés, trois virgule un gigaoctets sur sept virgule huit gigaoctets"),
+            ("45 min.", "quarante-cinq minutes."),
             ("1 commande et 21 parties", "une commande et vingt et une parties"),
             ("1 budget", "un budget"),
-            ("le 1 décembre et le 22 décembre 2026", "le premier décembre et le vingt deux décembre deux mille vingt six"),
-            ("le 03/12/2026", "le trois décembre deux mille vingt six"),
-            ("« Version 5.5 » du PC", "Version cinq point cinq du pé cé"),
+            ("le 1 décembre et le 22 décembre 2026", "le premier décembre et le vingt-deux décembre deux mille vingt-six"),
+            ("le 03/12/2026", "le trois décembre deux mille vingt-six"),
+            ("« Version 5.5 » du PC", "Version cinq point cinq du PC"),
             ("Voir https://exemple.fr/a.", "Voir"),
             ("« Restaurants »\u{a0}: dépassé…", "Restaurants : dépassé."),
         ] {

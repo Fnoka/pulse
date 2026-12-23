@@ -1,13 +1,13 @@
 //! La voix de Jarvis : maintenir le raccourci pour parler, relâcher pour envoyer.
 //!
-//! Tout se passe sur ce PC, sur le processeur. Le son du micro vit en mémoire le temps d'être
-//! compris, puis il est effacé ; rien n'est écrit sur le disque. La question comprise suit le même
+//! L'écoute se passe sur ce PC, sur le processeur. Le son du micro vit en mémoire le temps d'être
+//! compris, puis il est effacé ; rien n'est écrit sur le disque. La réponse est dite par ElevenLabs. La question comprise suit le même
 //! chemin qu'une question tapée : la barre l'affiche et appelle `jarvis_ask`.
 mod audio;
+mod eleven;
 mod engine;
 pub(crate) mod heard;
 mod models;
-mod online;
 mod spoken;
 mod wake;
 
@@ -20,8 +20,9 @@ use crate::{
     games, media, settings,
 };
 use audio::{Player, Recorder, Sound};
-use engine::{Ears, Mouth};
-use models::{EARS, MOUTH};
+use eleven::{Service, Style};
+use engine::Ears;
+use models::EARS;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -50,25 +51,28 @@ pub struct Config {
     pub mic: String,
     /// Répondre à voix haute aux questions posées à la voix.
     pub reply: bool,
-    pub voice: u8,
+    /// Voix ElevenLabs : identifiant, et nom affiché.
+    #[serde(alias = "onlineVoice")]
+    pub voice_id: String,
+    pub voice_name: String,
+    /// Modèle rapide plutôt que le plus naturel.
+    pub fast: bool,
     pub speed: f32,
     pub volume: f32,
     /// Baisser la musique pendant l'écoute et la réponse.
     pub duck: bool,
-    pub online: bool,
-    pub online_voice: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { enabled: true, wake: false, wake_in_game: true, mic: String::new(), reply: true, voice: 6, speed: 1.0, volume: 0.9, duck: true, online: false, online_voice: String::new() }
+        Config { enabled: true, wake: false, wake_in_game: true, mic: String::new(), reply: true, voice_id: String::new(), voice_name: String::new(), fast: false, speed: 1.0, volume: 0.9, duck: true }
     }
 }
 
 impl Config {
     fn checked(mut self) -> Self {
-        self.voice = self.voice.min(9);
-        self.speed = self.speed.clamp(0.7, 1.4);
+        self.voice_id = eleven::voice_id(&self.voice_id).unwrap_or_default();
+        self.speed = self.speed.clamp(0.7, 1.2);
         self.volume = self.volume.clamp(0.0, 1.0);
         self
     }
@@ -83,7 +87,8 @@ pub struct Key {
 pub struct VoiceState {
     keys: Mutex<Option<Sender<Key>>>,
     ears: Mutex<Option<Arc<Ears>>>,
-    mouth: Mutex<Option<Arc<Mouth>>>,
+    /// Petites phrases déjà dites (« C'est noté. ») : rejouées sans dépenser de crédits.
+    said: Mutex<Vec<(String, Arc<Sound>)>>,
     used: Mutex<Instant>,
     recorder: Mutex<Option<Recorder>>,
     /// Numéro de l'appui en cours : un relâchement ou un nouvel appui l'invalide.
@@ -118,7 +123,7 @@ impl VoiceState {
         VoiceState {
             keys: Mutex::new(None),
             ears: Mutex::new(None),
-            mouth: Mutex::new(None),
+            said: Mutex::new(vec![]),
             used: Mutex::new(Instant::now()),
             recorder: Mutex::new(None),
             press: AtomicU64::new(0),
@@ -155,7 +160,7 @@ fn root(app: &AppHandle) -> AppResult<PathBuf> {
 }
 
 fn installed(app: &AppHandle) -> bool {
-    root(app).map(|r| EARS.installed(&r) && MOUTH.installed(&r)).unwrap_or(false)
+    root(app).map(|r| EARS.installed(&r)).unwrap_or(false)
 }
 
 /// État affiché par la barre : listening, understanding, speaking, idle, error.
@@ -165,9 +170,11 @@ fn emit(app: &AppHandle, state: &str, detail: Value) {
 
 /// Traite les raccourcis dans l'ordre, et libère les modèles inutilisés.
 pub fn start(app: &AppHandle) {
-    // Messages de bienvenue préparés par la 1.0.0, retirés depuis.
+    // Messages de bienvenue de la 1.0.0 et ancienne voix locale : retirés depuis.
     if let Ok(r) = root(app) {
-        let _ = std::fs::remove_dir_all(r.join("accueil"));
+        for old in ["accueil", models::RETIRED] {
+            let _ = std::fs::remove_dir_all(r.join(old));
+        }
     }
     let (tx, rx) = channel::<Key>();
     *app.state::<VoiceState>().keys.lock() = Some(tx);
@@ -192,7 +199,6 @@ pub fn start(app: &AppHandle) {
             let busy = st.down.load(Ordering::Relaxed) || st.player.lock().is_some();
             if !busy && st.used.lock().elapsed() > UNLOAD_AFTER {
                 *st.ears.lock() = None;
-                *st.mouth.lock() = None;
             }
         }
     });
@@ -206,16 +212,6 @@ fn ears(app: &AppHandle) -> AppResult<Arc<Ears>> {
         *e = Some(Arc::new(Ears::load(&root(app)?)?));
     }
     Ok(e.clone().unwrap())
-}
-
-fn mouth(app: &AppHandle) -> AppResult<Arc<Mouth>> {
-    let st = app.state::<VoiceState>();
-    *st.used.lock() = Instant::now();
-    let mut m = st.mouth.lock();
-    if m.is_none() {
-        *m = Some(Arc::new(Mouth::load(&root(app)?)?));
-    }
-    Ok(m.clone().unwrap())
 }
 
 fn duck(app: &AppHandle, on: bool) {
@@ -307,10 +303,6 @@ fn wake_session(app: &AppHandle, c: &Config) -> AppResult<()> {
                     window::grab_escape(app);
                     duck(app, true);
                     emit(app, "listening", json!(0.0));
-                    if c.reply && !c.online {
-                        let warm = app.clone();
-                        std::thread::spawn(move || mouth(&warm).map(|_| ()));
-                    }
                 }
                 wake::Step::Question(q) => {
                     st.waking.store(false, Ordering::Relaxed);
@@ -356,15 +348,12 @@ fn key_down(app: &AppHandle) {
         st.quiet.store(false, Ordering::Relaxed);
         window::open_quiet(&app);
         if !installed(&app) {
-            return emit(&app, "error", json!("La voix n'est pas encore installée. Ouvrez Paramètres, Voix dans Pulse."));
+            return emit(&app, "error", json!("La reconnaissance vocale n'est pas installée. Ouvrez Paramètres, Voix dans Pulse."));
         }
         // Le chargement commence pendant que la question se pose.
         let warm = app.clone();
         std::thread::spawn(move || {
             let _ = ears(&warm);
-            if config(&warm).reply {
-                let _ = mouth(&warm);
-            }
         });
         listen(&app, id);
     });
@@ -501,32 +490,47 @@ fn escape(app: &AppHandle) {
     }
 }
 
-/// Lit un texte, phrase par phrase. Un nouvel appel, Échap ou le raccourci l'interrompt.
+/// Au-delà, une réponse est lue en plusieurs fois.
+const CHUNK: usize = 300;
+
+/// Demande une phrase à ElevenLabs, ou la reprend si elle vient d'être dite.
+async fn fetch(app: &AppHandle, text: &str, c: &Config) -> AppResult<Arc<Sound>> {
+    if c.voice_id.is_empty() {
+        return Err(AppError::msg("Choisissez une voix ElevenLabs dans Paramètres, Voix."));
+    }
+    let st = app.state::<VoiceState>();
+    let id = format!("{}|{}|{:.2}|{text}", c.voice_id, c.fast, if c.fast { c.speed } else { 1.0 });
+    if let Some((_, s)) = st.said.lock().iter().find(|(k, _)| *k == id) {
+        return Ok(s.clone());
+    }
+    let sound = Arc::new(Service::saved()?.say(&c.voice_id, text, Style { fast: c.fast, speed: c.speed }).await?);
+    if text.chars().count() <= 80 {
+        let mut said = st.said.lock();
+        if said.len() >= 30 {
+            said.remove(0);
+        }
+        said.push((id, sound.clone()));
+    }
+    Ok(sound)
+}
+
+/// Lit un texte. Un nouvel appel, Échap ou le raccourci l'interrompt.
 async fn say(app: &AppHandle, text: &str, c: &Config) -> AppResult<()> {
     hush(app);
     let st = app.state::<VoiceState>();
     let id = st.speech.load(Ordering::Relaxed);
     let current = |app: &AppHandle| app.state::<VoiceState>().speech.load(Ordering::Relaxed) == id;
-    let parts = spoken::sentences(text).iter().map(|s| spoken::spoken(s)).filter(|s| !s.is_empty()).collect::<Vec<_>>();
-    if parts.is_empty() {
-        return Ok(());
+    // Lues ensemble, les phrases gardent une intonation naturelle.
+    let mut parts: Vec<String> = vec![];
+    for s in spoken::sentences(text).iter().map(|s| spoken::spoken(s)).filter(|s| !s.is_empty()) {
+        match parts.last_mut() {
+            Some(p) if p.chars().count() + s.chars().count() < CHUNK => *p += &format!(" {s}"),
+            _ => parts.push(s),
+        }
     }
     let mut player: Option<Player> = None;
-    let mut online = c.online && online::has_key();
     for part in parts {
-        let sound = if online {
-            match async { online::say(online::URL, &online::key()?, &c.online_voice, &part, c.speed).await }.await {
-                Ok(s) => Ok(s),
-                Err(e) => {
-                    // La voix locale prend le relais, et on le dit à l'écran.
-                    online = false;
-                    emit(app, "warning", json!(format!("{e} La voix locale prend le relais.")));
-                    local(app, &part, c).await
-                }
-            }
-        } else {
-            local(app, &part, c).await
-        }?;
+        let sound = fetch(app, &part, c).await?;
         if !current(app) {
             return Ok(());
         }
@@ -549,11 +553,6 @@ async fn say(app: &AppHandle, text: &str, c: &Config) -> AppResult<()> {
         }
     }
     Ok(())
-}
-
-async fn local(app: &AppHandle, text: &str, c: &Config) -> AppResult<Sound> {
-    let (app, text, voice, speed) = (app.clone(), text.to_string(), c.voice, c.speed);
-    tauri::async_runtime::spawn_blocking(move || mouth(&app)?.say(&text, voice, speed)).await.map_err(|e| AppError::msg(e.to_string()))?
 }
 
 // ---------------- Commandes ----------------
@@ -598,9 +597,9 @@ pub async fn voice_status(app: AppHandle) -> AppResult<Value> {
         "config": config(&app),
         "installed": installed(&app),
         "installing": app.state::<VoiceState>().installing.load(Ordering::Relaxed),
-        "bytes": EARS.bytes + MOUTH.bytes,
+        "bytes": EARS.bytes,
         "mics": mics,
-        "onlineKey": online::has_key(),
+        "hasKey": eleven::has_key(),
         "wakeOn": app.state::<VoiceState>().wake_on.load(Ordering::Relaxed),
         "wakeError": app.state::<VoiceState>().wake_error.lock().clone(),
     }))
@@ -609,14 +608,11 @@ pub async fn voice_status(app: AppHandle) -> AppResult<Value> {
 #[tauri::command]
 pub fn voice_configure(app: AppHandle, value: Config) -> AppResult<()> {
     let value = value.checked();
-    if value.online && !online::has_key() {
-        return Err(AppError::msg("Enregistrez d'abord votre clé ElevenLabs."));
-    }
     if !value.enabled || !value.reply {
         hush(&app);
     }
     let old = config(&app);
-    let listens = |c: &Config| (c.enabled, c.wake, c.wake_in_game, c.mic.clone(), c.reply, c.duck, c.online);
+    let listens = |c: &Config| (c.enabled, c.wake, c.wake_in_game, c.mic.clone(), c.duck);
     let restart = listens(&old) != listens(&value);
     settings::set_raw(&app.state::<Db>(), CONFIG, &serde_json::to_value(value)?)?;
     if restart {
@@ -630,7 +626,7 @@ pub fn set_option(app: &AppHandle, key: &str, value: Value) -> AppResult<Value> 
     let mut c = serde_json::to_value(config(app))?;
     let old = c.get(key).cloned().ok_or_else(|| AppError::msg("Réglage inconnu"))?;
     if key == "wake" && value == true && !installed(app) {
-        return Err(AppError::msg("La voix n'est pas encore installée : ouvrez Paramètres, Voix."));
+        return Err(AppError::msg("La reconnaissance vocale n'est pas installée : ouvrez Paramètres, Voix."));
     }
     c[key] = value;
     voice_configure(app.clone(), serde_json::from_value(c)?)?;
@@ -646,39 +642,33 @@ pub async fn voice_install(app: AppHandle) -> AppResult<()> {
     }
     let result = async {
         let root = root(&app)?;
-        let total = (EARS.bytes + MOUTH.bytes) as f64;
-        let mut before = 0u64;
-        for m in [&MOUTH, &EARS] {
-            if !m.installed(&root) {
-                let mut last = Instant::now() - Duration::from_secs(1);
-                m.install(&root, |got| match got {
-                    Some(g) if last.elapsed() > Duration::from_millis(250) => {
-                        last = Instant::now();
-                        let _ = app.emit("voice://install", json!({ "progress": (before + g) as f64 / total }));
-                    }
-                    Some(_) => {}
-                    None => {
-                        let _ = app.emit("voice://install", json!({ "progress": (before + m.bytes) as f64 / total, "unpacking": true }));
-                    }
-                })
-                .await?;
-            }
-            before += m.bytes;
+        if EARS.installed(&root) {
+            return Ok(());
         }
-        Ok(())
+        let mut last: Option<Instant> = None;
+        EARS.install(&root, |got| match got {
+            Some(g) if last.map(|l| l.elapsed() > Duration::from_millis(250)).unwrap_or(true) => {
+                last = Some(Instant::now());
+                let _ = app.emit("voice://install", json!({ "progress": g as f64 / EARS.bytes as f64 }));
+            }
+            Some(_) => {}
+            None => {
+                let _ = app.emit("voice://install", json!({ "progress": 1.0, "unpacking": true }));
+            }
+        })
+        .await
     }
     .await;
     st.installing.store(false, Ordering::Relaxed);
     result
 }
 
-/// Supprime les modèles du disque.
+/// Supprime la reconnaissance vocale du disque.
 #[tauri::command]
 pub fn voice_uninstall(app: AppHandle) -> AppResult<()> {
     hush(&app);
     let st = app.state::<VoiceState>();
     *st.ears.lock() = None;
-    *st.mouth.lock() = None;
     let root = root(&app)?;
     if root.exists() {
         std::fs::remove_dir_all(root)?;
@@ -726,20 +716,29 @@ pub async fn voice_test_mic(app: AppHandle) -> AppResult<String> {
 
 /// Enregistre (ou supprime) la clé ElevenLabs. Une clé refusée n'est pas gardée.
 #[tauri::command]
-pub async fn voice_online_key(app: AppHandle, key: Option<String>) -> AppResult<()> {
+pub async fn voice_key(key: Option<String>) -> AppResult<()> {
     if let Some(k) = &key {
-        online::voices(online::URL, k.trim()).await?;
+        Service::new(k).check().await?;
     }
-    online::set_key(key.as_deref())?;
-    if key.is_none() {
-        let mut c = config(&app);
-        c.online = false;
-        settings::set_raw(&app.state::<Db>(), CONFIG, &serde_json::to_value(c)?)?;
-    }
-    Ok(())
+    eleven::set_key(key.as_deref())
 }
 
+/// Choisit la voix par son identifiant : elle dit une courte phrase, seule preuve qu'elle fonctionne.
+/// Renvoie son nom, vide s'il n'est pas connu.
 #[tauri::command]
-pub async fn voice_online_voices() -> AppResult<Vec<online::Voice>> {
-    online::voices(online::URL, &online::key()?).await
+pub async fn voice_choose(app: AppHandle, id: String) -> AppResult<String> {
+    let id = eleven::voice_id(&id).ok_or_else(|| AppError::msg("Identifiant non reconnu : il contient 20 lettres et chiffres."))?;
+    let name = Service::saved()?.name(&id).await?.unwrap_or_default();
+    let mut c = Config { voice_id: id, voice_name: name.clone(), ..config(&app) };
+    fetch(&app, HELLO, &c).await?;
+    // Réglages relus : ils ont pu changer pendant l'essai.
+    c = Config { voice_id: c.voice_id, voice_name: c.voice_name, ..config(&app) };
+    settings::set_raw(&app.state::<Db>(), CONFIG, &serde_json::to_value(&c)?)?;
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = say(&app, HELLO, &c).await {
+            log::warn!("essai de la voix : {e}");
+        }
+    });
+    Ok(name)
 }
+const HELLO: &str = "Bonjour, c'est Jarvis.";

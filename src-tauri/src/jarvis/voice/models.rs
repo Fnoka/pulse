@@ -1,4 +1,4 @@
-//! Téléchargement des modèles de voix, une seule fois et avec accord. Fichiers vérifiés par empreinte.
+//! Téléchargement du modèle de reconnaissance vocale, une seule fois et avec accord. Fichiers vérifiés par empreinte.
 use crate::error::{AppError, AppResult};
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -23,7 +23,8 @@ pub const EARS: Model = Model {
     bytes: 488_251_891,
     files: &["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
 };
-/// Voix : Supertonic 3.
+/// Voix de synthèse des essais : elle parle, la reconnaissance réécoute. N'est plus installée depuis la 1.1.
+#[cfg(test)]
 pub const MOUTH: Model = Model {
     folder: "sherpa-onnx-supertonic-3-tts-int8-2026-05-11",
     path: "tts-models",
@@ -33,6 +34,9 @@ pub const MOUTH: Model = Model {
         "duration_predictor.int8.onnx", "text_encoder.int8.onnx", "vector_estimator.int8.onnx", "vocoder.int8.onnx", "tts.json", "unicode_indexer.bin", "voice.bin",
     ],
 };
+
+/// Ancienne voix locale, à effacer du disque.
+pub const RETIRED: &str = "sherpa-onnx-supertonic-3-tts-int8-2026-05-11";
 
 impl Model {
     pub fn dir(&self, root: &Path) -> PathBuf {

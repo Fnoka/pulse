@@ -165,7 +165,7 @@ export function Bar() {
       listen<{ state: string; detail: unknown }>("voice://state", ({ state, detail }) => {
         if (state === "listening") setVoice({ state, level: Number(detail) || 0 });
         else if (state === "understanding" || state === "speaking") setVoice({ state, level: 0 });
-        else if (state === "error" || state === "warning") setVoice((v) => ({ state: state === "error" ? "error" : v.state, level: 0, text: String(detail) }));
+        else if (state === "error") setVoice({ state, level: 0, text: String(detail) });
         else setVoice({ state: "idle", level: 0 });
         if (state === "heard") take();
       }),

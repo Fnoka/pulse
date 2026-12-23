@@ -1,28 +1,14 @@
-import { AudioLines, CloudUpload, Download, Mic, Square, Trash2, Volume2 } from "lucide-react";
+import { AudioLines, Download, Mic, Square, Trash2, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, invoke, listen, openExternal } from "../lib/ipc";
 import { bytes } from "../lib/format";
 import { useApp } from "../lib/store";
 import type { VoiceConfig, VoiceStatus } from "../lib/types";
 import { Row } from "./JarvisSettings";
-import { Banner, CardTitle, Confirm, Glass, Range, Switch } from "./ui";
+import { Banner, CardTitle, Confirm, Glass, Range, Seg, Switch } from "./ui";
 
 const field = { height: "1.95rem", padding: "0 0.6rem", fontSize: "0.8rem" } as const;
-/** Voix locales ; le numéro est celui du modèle. Femmes : de la plus grave à la plus aiguë. */
-const VOICES: { id: number; label: string }[] = [
-  { id: 6, label: "Voix A, homme (par défaut)" },
-  { id: 7, label: "Voix B, homme" },
-  { id: 9, label: "Voix C, homme" },
-  { id: 8, label: "Voix D, homme" },
-  { id: 5, label: "Voix E, homme" },
-  { id: 2, label: "Voix F, femme" },
-  { id: 4, label: "Voix G, femme" },
-  { id: 0, label: "Voix H, femme" },
-  { id: 3, label: "Voix I, femme" },
-  { id: 1, label: "Voix J, femme" },
-];
-
-/** Réglages de la voix : micro, réponse vocale, musique, voix en ligne. */
+/** Réglages de la voix : micro, mot d'activation, et voix ElevenLabs choisie par son identifiant. */
 export function VoiceSettings() {
   const { fail, toast } = useApp();
   const [s, setS] = useState<VoiceStatus | null>(null);
@@ -33,7 +19,8 @@ export function VoiceSettings() {
   const [volume, setVolume] = useState(0.9);
   const [remove, setRemove] = useState(false);
   const [key, setKey] = useState("");
-  const [voices, setVoices] = useState<{ id: string; name: string }[]>([]);
+  const [voiceId, setVoiceId] = useState("");
+  const [saving, setSaving] = useState<"key" | "voice" | null>(null);
 
   const load = useCallback(async () => {
     const r = await invoke<VoiceStatus | null>("voice_status").catch(() => null);
@@ -41,7 +28,6 @@ export function VoiceSettings() {
     setS(r);
     setSpeed(r.config.speed);
     setVolume(r.config.volume);
-    if (r.onlineKey) invoke<{ id: string; name: string }[]>("voice_online_voices").then((v) => setVoices(v ?? [])).catch(() => {});
   }, []);
   useEffect(() => {
     load();
@@ -52,11 +38,10 @@ export function VoiceSettings() {
       listen<{ state: string; detail: unknown }>("voice://state", (e) => {
         if (e.state === "speaking") setSpeaking(true);
         if (e.state === "idle") setSpeaking(false);
-        if (e.state === "warning") toast(String(e.detail), "err");
       }),
     ];
     return () => offs.forEach((o) => o.then((f) => f()));
-  }, [load, toast]);
+  }, [load]);
 
   // L'écoute continue démarre ou s'arrête quelques secondes après un changement.
   const wake = s?.config.wake;
@@ -86,7 +71,7 @@ export function VoiceSettings() {
     setInstall({ progress: 0 });
     try {
       await invoke("voice_install");
-      toast("La voix de Jarvis est installée", "ok");
+      toast("La reconnaissance vocale est installée", "ok");
     } catch (e) {
       fail(e);
     } finally {
@@ -111,26 +96,42 @@ export function VoiceSettings() {
     }
   };
   const saveKey = async (value: string | null) => {
+    setSaving("key");
     try {
-      await invoke("voice_online_key", { key: value });
+      await invoke("voice_key", { key: value });
       setKey("");
-      setVoices([]);
-      if (value) toast("Clé ElevenLabs valide et enregistrée", "ok");
+      if (value) toast("Clé ElevenLabs enregistrée", "ok");
       load();
     } catch (e) {
       fail(e);
+    } finally {
+      setSaving(null);
+    }
+  };
+  const chooseVoice = async () => {
+    setSaving("voice");
+    try {
+      const name = await invoke<string>("voice_choose", { id: voiceId });
+      setVoiceId("");
+      toast(name ? `Jarvis parle avec la voix ${name}` : "Jarvis parle avec cette voix", "ok");
+      load();
+    } catch (e) {
+      fail(e);
+    } finally {
+      setSaving(null);
     }
   };
   const busy = install != null || s.installing;
+  const ready = s.hasKey && !!c.voiceId;
   const recording = mic != null && "level" in mic;
 
   return (
     <>
       {!s.installed && (
         <Glass>
-          <CardTitle icon={<Download size={15} />}>Installer la voix</CardTitle>
+          <CardTitle icon={<Download size={15} />}>Installer la reconnaissance vocale</CardTitle>
           <div className="muted" style={{ fontSize: "0.86rem", lineHeight: 1.55, marginBottom: 14 }}>
-            Jarvis comprend et parle sur ce PC, sans envoyer votre voix. Il faut télécharger {bytes(s.bytes, 0)} une seule fois, puis la connexion ne sert plus.
+            Pour vous comprendre, Jarvis écoute sur ce PC, sans envoyer votre voix. Il faut télécharger {bytes(s.bytes, 0)}, une seule fois.
           </div>
           {busy ? (
             <>
@@ -168,6 +169,11 @@ export function VoiceSettings() {
           )}
         </Row>
         {mic && "text" in mic && <div style={{ marginTop: 10 }}><Banner kind={mic.ok ? "info" : "err"}>{mic.text}</Banner></div>}
+        {s.installed && (
+          <Row label="Reconnaissance vocale" hint={`Installée sur ce PC, environ ${bytes(640 * 1024 ** 2, 0)}`}>
+            <button className="btn sm danger" onClick={() => setRemove(true)}><Trash2 size={13} /> Supprimer</button>
+          </Row>
+        )}
       </Glass>
 
       <Glass delay={0.06}>
@@ -181,7 +187,7 @@ export function VoiceSettings() {
           label="Dire « OK Jarvis »"
           hint="Puis votre question, d'une traite ou après une courte pause. Le micro reste ouvert : Windows affiche son icône près de l'horloge. Tout est traité sur ce PC, et ce qui ne suit pas « OK Jarvis » est oublié aussitôt"
         >
-          <Switch on={c.wake} onChange={(v) => (s.installed ? change({ wake: v }) : toast("Installez d'abord la voix", "info"))} label="Mot d'activation" />
+          <Switch on={c.wake} onChange={(v) => (s.installed ? change({ wake: v }) : toast("Installez d'abord la reconnaissance vocale", "info"))} label="Mot d'activation" />
         </Row>
         {c.wake && (
           <Row label="Aussi pendant une partie" hint="Utilise un peu le processeur quand vous parlez, jamais la carte graphique">
@@ -198,60 +204,52 @@ export function VoiceSettings() {
       </Glass>
 
       <Glass delay={0.08}>
-        <CardTitle icon={<Volume2 size={15} />}>Réponse vocale</CardTitle>
-        <Row label="Répondre à voix haute" hint="Seulement aux questions posées à la voix. Le texte s'affiche toujours. Échap coupe la voix ; pendant une partie, utilisez le raccourci de Jarvis. Pendant qu'il parle, il n'écoute pas « OK Jarvis »">
+        <CardTitle icon={<Volume2 size={15} />}>Voix de Jarvis</CardTitle>
+        <Row label="Répondre à voix haute" hint="Seulement aux questions posées à la voix. Le texte s'affiche toujours. Échap coupe la voix ; pendant une partie, utilisez le raccourci de Jarvis">
           <Switch on={c.reply} onChange={(reply) => change({ reply })} label="Répondre à voix haute" />
         </Row>
-        <Row label="Voix">
-          <select className="input" style={{ ...field, width: 240 }} value={c.voice} onChange={(e) => change({ voice: Number(e.target.value) })} aria-label="Voix">
-            {VOICES.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
-          </select>
+        <Row label="Clé ElevenLabs" hint={s.hasKey ? "Rangée dans le coffre-fort de Windows" : <>Elle commence par « sk_ ». <button className="link" onClick={() => openExternal("https://elevenlabs.io/app/api/api-keys").catch(() => {})}>Créer une clé</button></>}>
+          {s.hasKey ? (
+            <button className="btn sm danger" onClick={() => saveKey(null)}><Trash2 size={13} /> Supprimer</button>
+          ) : (
+            <form className="row" onSubmit={(e) => { e.preventDefault(); if (key.trim()) saveKey(key); }}>
+              <input className="input" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk_…" aria-label="Clé ElevenLabs" style={{ ...field, width: 190 }} />
+              <button className="btn sm" disabled={!key.trim() || saving != null}>{saving === "key" ? "Vérification…" : "Enregistrer"}</button>
+            </form>
+          )}
         </Row>
-        <Row label="Vitesse" hint={`${Math.round(speed * 100)} %`}>
-          <div style={{ width: 200 }}><Range value={speed * 100} min={70} max={140} step={5} onChange={(v) => setSpeed(v / 100)} onCommit={(v) => change({ speed: v / 100 })} /></div>
+        <Row label="Voix" hint={c.voiceId ? <><strong>{c.voiceName || "Voix choisie"}</strong> · <span className="num">{c.voiceId}</span></> : "Collez son identifiant : sur ElevenLabs, menu de la voix, puis « Copy voice ID »"}>
+          <form className="row" onSubmit={(e) => { e.preventDefault(); if (voiceId.trim()) chooseVoice(); }}>
+            <input className="input" autoComplete="off" spellCheck={false} value={voiceId} onChange={(e) => setVoiceId(e.target.value)} placeholder={c.voiceId ? "Autre identifiant" : "Identifiant de la voix"} aria-label="Identifiant de la voix" disabled={!s.hasKey} style={{ ...field, width: 190 }} />
+            <button className="btn sm" disabled={!s.hasKey || !voiceId.trim() || saving != null}>{saving === "voice" ? "Essai…" : "Utiliser"}</button>
+          </form>
         </Row>
+        <Row label="Rendu" hint={c.fast ? "Répond plus vite et coûte deux fois moins de crédits" : "Le plus naturel. La vitesse est celle de la voix"}>
+          <Seg value={c.fast ? "fast" : "best"} onChange={(v) => change({ fast: v === "fast" })} options={[{ value: "best", label: "Naturel" }, { value: "fast", label: "Rapide" }]} />
+        </Row>
+        {c.fast && (
+          <Row label="Vitesse" hint={`${Math.round(speed * 100)} %`}>
+            <div style={{ width: 200 }}><Range value={speed * 100} min={70} max={120} step={5} onChange={(v) => setSpeed(v / 100)} onCommit={(v) => change({ speed: v / 100 })} /></div>
+          </Row>
+        )}
         <Row label="Volume" hint={`${Math.round(volume * 100)} %`}>
           <div style={{ width: 200 }}><Range value={volume * 100} min={10} max={100} step={5} onChange={(v) => setVolume(v / 100)} onCommit={(v) => change({ volume: v / 100 })} /></div>
         </Row>
         <Row label="Baisser la musique" hint="Musique et vidéos, pendant qu'il écoute ou parle. Le son d'un jeu ne change pas">
           <Switch on={c.duck} onChange={(duck) => change({ duck })} label="Baisser la musique" />
         </Row>
-        <Row label="Essai de la voix" hint="Avec les réglages ci-dessus">
-          <button className="btn sm" onClick={speak} disabled={!s.installed && !c.online}>{speaking ? <><Square size={11} fill="currentColor" /> Arrêter</> : <><Volume2 size={13} /> Écouter</>}</button>
+        <Row label="Essai de la voix" hint="Lit une phrase courte avec ces réglages">
+          <button className="btn sm" onClick={speak} disabled={!ready}>{speaking ? <><Square size={11} fill="currentColor" /> Arrêter</> : <><Volume2 size={13} /> Écouter</>}</button>
         </Row>
-        {s.installed && (
-          <Row label="Modèles installés" hint={`Environ ${bytes(780 * 1024 ** 2, 0)} sur le disque`}>
-            <button className="btn sm danger" onClick={() => setRemove(true)}><Trash2 size={13} /> Supprimer</button>
-          </Row>
+        {c.reply && !ready && (
+          <div style={{ marginTop: 10 }}><Banner kind="warn">{s.hasKey ? "Choisissez une voix : en attendant, Jarvis répond seulement par écrit." : "Ajoutez votre clé, puis une voix : en attendant, Jarvis répond seulement par écrit."}</Banner></div>
         )}
+        <div className="faint" style={{ fontSize: "0.77rem", lineHeight: 1.5, marginTop: 10 }}>
+          Le texte lu part chez ElevenLabs, <strong style={{ color: "var(--warn)" }}>montants et événements compris</strong>, et utilise vos crédits. Votre propre voix reste sur ce PC. Sans internet, Jarvis répond par écrit.
+        </div>
       </Glass>
 
-      <Glass delay={0.12}>
-        <CardTitle icon={<CloudUpload size={15} />}>Voix en ligne (facultative)</CardTitle>
-        <Row label="Utiliser ElevenLabs" hint={<span>Plus naturelle, mais <strong style={{ color: "var(--warn)" }}>le texte lu part chez ElevenLabs, montants et événements compris</strong>. Votre voix, elle, reste sur ce PC. Sans connexion, la voix locale prend le relais</span>}>
-          <Switch on={c.online} onChange={(online) => (s.onlineKey ? change({ online, onlineVoice: c.onlineVoice || voices[0]?.id || "" }) : toast("Enregistrez d'abord votre clé ElevenLabs", "info"))} label="Utiliser ElevenLabs" />
-        </Row>
-        <Row label="Clé ElevenLabs" hint={s.onlineKey ? "Rangée dans le coffre-fort de Windows" : <button className="link" onClick={() => openExternal("https://elevenlabs.io/app/settings/api-keys").catch(() => {})}>Créer une clé</button>}>
-          {s.onlineKey ? (
-            <button className="btn sm danger" onClick={() => saveKey(null)}><Trash2 size={13} /> Supprimer</button>
-          ) : (
-            <form className="row" onSubmit={(e) => { e.preventDefault(); if (key.trim()) saveKey(key); }}>
-              <input className="input" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk_…" aria-label="Clé ElevenLabs" style={{ ...field, width: 150 }} />
-              <button className="btn sm" disabled={!key.trim()}>Enregistrer</button>
-            </form>
-          )}
-        </Row>
-        {s.onlineKey && (
-          <Row label="Voix en ligne" hint="Celles de votre compte ElevenLabs">
-            <select className="input" style={{ ...field, width: 240 }} value={c.onlineVoice} onChange={(e) => change({ onlineVoice: e.target.value })} aria-label="Voix en ligne">
-              {!voices.some((v) => v.id === c.onlineVoice) && <option value={c.onlineVoice}>{voices.length ? "Choisir…" : "Chargement…"}</option>}
-              {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
-            </select>
-          </Row>
-        )}
-      </Glass>
-
-      <Confirm open={remove} text="Supprimer les modèles de voix de ce PC ? Il faudra les télécharger à nouveau pour parler à Jarvis." onCancel={() => setRemove(false)} onConfirm={() => { setRemove(false); invoke("voice_uninstall").then(load).catch(fail); }} />
+      <Confirm open={remove} text="Supprimer la reconnaissance vocale de ce PC ? Il faudra la télécharger à nouveau pour parler à Jarvis." onCancel={() => setRemove(false)} onConfirm={() => { setRemove(false); invoke("voice_uninstall").then(load).catch(fail); }} />
     </>
   );
 }

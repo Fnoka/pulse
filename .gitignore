@@ -5,3 +5,5 @@ src-tauri/gen/schemas
 *.log
 build.log
 *.tsbuildinfo
+# Local secrets written by `elevenlabs onboard`
+/.env
