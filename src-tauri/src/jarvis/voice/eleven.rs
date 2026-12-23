@@ -130,7 +130,12 @@ impl Service {
             // La vitesse n'existe pas pour ce modèle : il garde le rythme de la voix.
             json!({ "text": text, "model_id": "eleven_v4", "language_code": "fr" })
         };
-        let mut r = send(HTTP.post(format!("{}/v1/text-to-speech/{voice}/stream", self.url)).query(&[("output_format", "pcm_24000")]).header("xi-api-key", &self.key).json(&body)).await?;
+        let ask = |end: &str| send(HTTP.post(format!("{}/v1/text-to-speech/{voice}{end}", self.url)).query(&[("output_format", "pcm_24000")]).header("xi-api-key", &self.key).json(&body));
+        let mut r = match ask("/stream").await {
+            // Refus sans rapport avec la clé, la voix ou l'abonnement : on demande le son entier, comme avant.
+            Err(e) if matches!(e.status, 400 | 404 | 405 | 422) && !e.is(&["api_key", "authentication", "permission", "quota", "credit", "paid_plan", "free_users", "voice"]) => ask("").await?,
+            r => r?,
+        };
         let (mut samples, mut rest) = (Vec::<f32>::new(), Vec::<u8>::new());
         while let Some(b) = r.chunk().await.map_err(|_| Refusal { status: 0, why: String::new() })? {
             // Un morceau peut s'arrêter au milieu d'une valeur.
@@ -195,6 +200,30 @@ mod tests {
         at(url).say("abc", "bonjour", Style { fast: true, speed: 1.1 }, |_| {}).await.unwrap();
         let sent = h.await.unwrap();
         assert!(sent.contains("eleven_flash_v2_5") && sent.contains("\"speed\":1.1"), "{sent}");
+    }
+
+    /// Un modèle qui ne se lit pas au fil de l'eau : le son entier est demandé à la place.
+    #[tokio::test]
+    async fn falls_back_to_the_whole_sound() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let h = tokio::spawn(async move {
+            let mut paths = vec![];
+            for (status, body) in [("400 Bad Request", br#"{"detail":{"status":"unsupported_model"}}"#.to_vec()), ("200 OK", 16384i16.to_le_bytes().to_vec())] {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut buf = vec![0u8; 8192];
+                let mut n = s.read(&mut buf).await.unwrap();
+                if !buf[..n].ends_with(b"}") {
+                    n += s.read(&mut buf[n..]).await.unwrap();
+                }
+                paths.push(String::from_utf8_lossy(&buf[..n]).split(' ').nth(1).unwrap().to_string());
+                s.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await.unwrap();
+                s.write_all(&body).await.unwrap();
+            }
+            paths
+        });
+        assert_eq!(at(url).say("abc", "x", CALM, |_| {}).await.unwrap().samples, [0.5]);
+        assert_eq!(h.await.unwrap(), ["/v1/text-to-speech/abc/stream?output_format=pcm_24000", "/v1/text-to-speech/abc?output_format=pcm_24000"]);
     }
 
     /// Réponses réellement renvoyées par ElevenLabs : même statut 400, causes très différentes.

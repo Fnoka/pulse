@@ -21,6 +21,8 @@ QUESTIONS = {
     "hesite": "Combien j'ai dépensé | en transports ce mois-ci ?",
     "transports": "Et en transports ?",
     "resume": "Donne-moi l'actu de mes stats.",
+    "papote": "Tu as vu le match hier soir ?",
+    "supprime": "Supprime la dépense sushi.",
     "stop": "Attends, stop.",
     "merci": "Merci Jarvis.",
     "adieu": "Au revoir Jarvis.",

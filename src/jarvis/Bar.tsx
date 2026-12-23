@@ -139,6 +139,8 @@ const join = (a: string, b: string) => `${a.replace(/[\s.,!?…]+$/, "")} ${LINK
 
 /** En appel, la barre se range d'elle-même après ce délai sans rien de nouveau. */
 const TUCK_AFTER = 7_000;
+/** En appel, « je ne sais pas faire » n'est dit qu'une fois dans ce délai : on parle peut-être à quelqu'un d'autre. */
+const LOST_EVERY = 90_000;
 
 export function Bar() {
   const load = useApp((s) => s.load);
@@ -156,6 +158,9 @@ export function Bar() {
   const [pill, setPill] = useState(false);
   /** Dernière question posée : `done` si un ordre a déjà été exécuté. */
   const last = useRef<{ id: number; question: string; done: boolean } | null>(null);
+  const inCall = useRef(false);
+  inCall.current = !!call;
+  const lostAt = useRef(0);
   const [hovered, setHovered] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -202,7 +207,8 @@ export function Bar() {
         invoke("jarvis_resize", { height: 0, pill: true }).catch(() => {});
       }),
       listen<{ state: string; detail: unknown }>("voice://state", ({ state, detail }) => {
-        if (state === "listening") setVoice({ state, level: Number(detail) || 0 });
+        // En appel, le micro reste ouvert : un message affiché ne doit pas disparaître aussitôt.
+        if (state === "listening") setVoice((v) => ({ state, level: Number(detail) || 0, text: inCall.current ? v.text : undefined }));
         else if (state === "understanding" || state === "speaking") setVoice({ state, level: 0 });
         else if (state === "error") setVoice({ state, level: 0, text: String(detail) });
         else setVoice({ state: "idle", level: 0 });
@@ -226,6 +232,7 @@ export function Bar() {
   const small = pill && !!call;
   useLayoutEffect(() => {
     const el = panel.current;
+    if (small) invoke("jarvis_resize", { height: 0, pill: true }).catch(() => {});
     if (!el || small) return;
     const send = () => invoke("jarvis_resize", { height: Math.ceil(el.offsetHeight) + 32, pill: false }).catch(() => {});
     send();
@@ -334,7 +341,6 @@ export function Bar() {
     const loud = spoken || !!call;
     last.current = { id, question, done: false };
     setText("");
-    setPill(false);
     dropDraft();
     if (!spoken) hush();
     setVoice((v) => (v.state === "speaking" ? v : { state: "idle", level: 0 }));
@@ -344,7 +350,15 @@ export function Bar() {
     const finish = (p: Partial<Exchange> | null) => (p ? patch(id, p) : setTalk((t) => t.filter((x) => x.id !== id)));
     try {
       const answer = await invoke<JarvisAnswer | null>("jarvis_ask", { question });
+      if (answer?.lost && call && spoken) {
+        const again = Date.now() - lostAt.current < LOST_EVERY;
+        lostAt.current = Date.now();
+        if (again) return finish(null);
+      }
       finish(answer ? { answer } : null);
+      if (answer) setPill(false);
+      // Un clic est nécessaire : la barre se montre, même par-dessus un jeu.
+      if (call && answer?.actions.some((c) => c.danger || answer.exclusive)) invoke("jarvis_reveal").catch(() => {});
       if (answer && last.current?.id === id) last.current.done = !!answer.done;
       if (!answer) {
         if (!spoken) setText(question);
@@ -355,6 +369,7 @@ export function Bar() {
       }
     } catch (e) {
       finish({ error: errorMessage(e) });
+      setPill(false);
       if (loud) say("Petit souci, regardez l'écran.");
     } finally {
       setStep(null);

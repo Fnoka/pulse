@@ -119,6 +119,8 @@ export interface JarvisAnswer {
   aloud?: string | null;
   /** un ordre vient d'être exécuté : la phrase ne doit pas être rejouée */
   done?: boolean;
+  /** phrase non comprise */
+  lost?: boolean;
   /** au revoir : l'appel se termine une fois la réponse dite */
   hangUp?: boolean;
 }

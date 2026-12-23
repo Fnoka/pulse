@@ -133,6 +133,8 @@ pub struct Answer {
     pub done: bool,
     /// Au revoir : l'appel se termine une fois la réponse dite.
     pub hang_up: bool,
+    /// Phrase non comprise : pendant un appel, il ne le répète pas à chaque fois.
+    pub lost: bool,
     /// Politesse : elle n'entre pas dans le fil de la conversation.
     #[serde(skip)]
     pub chat: bool,
@@ -557,7 +559,7 @@ async fn answer(app: &AppHandle, question: &str) -> AppResult<(Answer, Vec<Call>
         } else {
             "Sans l'IA, je m'en tiens au simple : ventes, dépenses, PC, parties, agenda."
         };
-        return Ok((Answer { text: text.into(), by: "pulse", note: Some(note), suggest: true, ..Default::default() }, vec![]));
+        return Ok((Answer { text: text.into(), by: "pulse", note: Some(note), suggest: true, lost: true, ..Default::default() }, vec![]));
     }
     let mut blocks = vec![];
     for c in &known {
@@ -718,9 +720,7 @@ async fn act(app: &AppHandle, question: &str) -> AppResult<Option<Answer>> {
     }
     if asked.is_empty() {
         // Un ordre non compris ne va pas à l'IA : elle pourrait prétendre l'avoir exécuté.
-        return Ok((order || impossible).then(|| {
-            say("Ça, je ne sais pas encore le faire.".into())
-        }));
+        return Ok((order || impossible).then(|| Answer { lost: true, ..say("Ça, je ne sais pas encore le faire.".into()) }));
     }
     if asked == [command::Request::Undo] {
         return Ok(Some(match undo_last(app, None) {
@@ -970,6 +970,12 @@ pub fn jarvis_open(app: AppHandle) {
 #[tauri::command]
 pub fn jarvis_hide(app: AppHandle) {
     window::hide(&app);
+}
+
+/// Montre la barre sans prendre la main : il faut un clic, même en pleine partie.
+#[tauri::command]
+pub fn jarvis_reveal(app: AppHandle) {
+    window::open_quiet(&app);
 }
 
 /// Range la barre : elle disparaît, ou se réduit en pastille pendant un appel.

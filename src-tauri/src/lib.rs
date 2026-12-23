@@ -313,6 +313,7 @@ pub fn run() {
             jarvis::jarvis_hide,
             jarvis::jarvis_resize,
             jarvis::jarvis_tuck,
+            jarvis::jarvis_reveal,
             jarvis::jarvis_context,
             jarvis::jarvis_status,
             jarvis::jarvis_configure,

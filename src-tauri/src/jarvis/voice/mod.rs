@@ -570,7 +570,7 @@ fn call_session(app: &AppHandle) -> AppResult<()> {
                     hush(app);
                     st.talking.store(false, Ordering::Relaxed);
                     st.quiet.store(false, Ordering::Relaxed);
-                    let text = fix(app, &q)?;
+                    let text = fix(app, &q).unwrap_or(q);
                     *st.question.lock() = Some(Heard { text, follows });
                     emit(app, "heard", Value::Null);
                 }
@@ -749,10 +749,14 @@ fn fix(app: &AppHandle, raw: &str) -> AppResult<String> {
 
 // ---------------- Réponse vocale ----------------
 
-/// Fait taire Jarvis. Renvoie `true` s'il parlait.
+/// Fait taire Jarvis, et abandonne ce qu'il préparait. Renvoie `true` s'il parlait.
 fn hush(app: &AppHandle) -> bool {
+    app.state::<VoiceState>().speech.fetch_add(1, Ordering::Relaxed);
+    silence(app)
+}
+
+fn silence(app: &AppHandle) -> bool {
     let st = app.state::<VoiceState>();
-    st.speech.fetch_add(1, Ordering::Relaxed);
     let player = st.player.lock().take();
     let speaking = player.is_some();
     if let Some(p) = player {
@@ -861,8 +865,9 @@ async fn perform(app: &AppHandle, parts: Vec<String>, c: &Config) -> AppResult<(
     }
     drop(tx);
     let played = playing.await.unwrap_or(Ok(()));
-    if st.speech.load(Ordering::Relaxed) == id {
-        hush(app);
+    // Une autre réponse a pu commencer entre-temps : celle-ci ne doit pas la faire taire.
+    if st.speech.compare_exchange(id, id + 1, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+        silence(app);
     }
     result.and(played)
 }
@@ -896,16 +901,17 @@ fn play(app: &AppHandle, id: u64, script: String, volume: f32, voice: Receiver<(
     }
     let p = Player::new()?;
     {
+        // Interrompu juste avant : personne d'autre ne l'arrêterait. Ensuite, `silence` trouvera ce lecteur.
+        let mut player = st.player.lock();
+        if !current() {
+            p.stop();
+            return Ok(());
+        }
         let mut spoken = st.spoken.lock();
         spoken.push_back(Spoken { text: script, from: Instant::now(), to: None });
         let extra = spoken.len().saturating_sub(6);
         spoken.drain(..extra);
-    }
-    *st.player.lock() = Some(p.clone());
-    // Interrompu juste avant : personne d'autre ne l'arrêterait.
-    if !current() {
-        hush(app);
-        return Ok(());
+        *player = Some(p.clone());
     }
     duck(app, true);
     window::grab_escape(app);

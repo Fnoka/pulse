@@ -6,7 +6,7 @@ Une version : `## numéro | date | titre`, puis une ligne par nouveauté.
 ## 1.4.0 | 2026-12-23 | Appelez Jarvis
 - Une vraie conversation à la voix : Jarvis écoute, répond, et réécoute jusqu'à ce que vous raccrochiez. Bouton téléphone dans sa barre, ou dites « on s'appelle ».
 - Vous pouvez lui couper la parole, couper votre micro, et dire « au revoir » pour raccrocher.
-- Pendant l'appel, sa barre se range en petite pastille, à déplacer où vous voulez. En pleine partie, rien ne s'affiche par-dessus le jeu.
+- Pendant l'appel, sa barre se range en petite pastille, à déplacer où vous voulez. En pleine partie, rien ne s'affiche par-dessus le jeu, sauf s'il faut un clic de votre part.
 - Une croix ferme la barre de Jarvis, sans refaire Alt+J.
 - Sa voix démarre dès les premiers mots reçus, sans attendre toute la phrase.
 - Les nouveautés s'affichent après chaque mise à jour, et restent dans les Paramètres.
