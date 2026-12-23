@@ -41,9 +41,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-      # La bibliothèque de voix n'est pas gardée dans ce cache : elle est toujours téléchargée à nouveau.
-      - run: cargo clean -p sherpa-onnx-sys
+      # Le cache garde le dossier de la bibliothèque de voix, mais vidé : la compilation la croirait présente.
+      - name: Retélécharger la bibliothèque de voix
+        shell: bash
         working-directory: src-tauri
+        run: |
+          rm -rf target/sherpa-onnx-prebuilt
+          cargo clean -p sherpa-onnx-sys
       - run: npm ci
       - run: npm run build
 
