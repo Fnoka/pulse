@@ -71,6 +71,8 @@ pub struct Call {
     cut: bool,
     /// Une voix plus forte que la sienne vient d'arriver.
     burst: bool,
+    /// Quelqu'un l'interrompt peut-être : à confirmer.
+    doubt: bool,
     /// Le micro entend-il les haut-parleurs ? Blocs où Jarvis parlait, et ceux où une voix y était captée.
     spoke: usize,
     caught: usize,
@@ -120,6 +122,7 @@ impl Call {
             past: false,
             cut: false,
             burst: false,
+            doubt: false,
             spoke: 0,
             caught: 0,
             echoes: VecDeque::new(),
@@ -132,7 +135,7 @@ impl Call {
     fn clear(&mut self) {
         self.clip = vec![];
         (self.quiet, self.draft, self.over) = (0, None, None);
-        (self.talking, self.past, self.cut, self.burst) = (false, false, false, false);
+        (self.talking, self.past, self.cut, self.burst, self.doubt) = (false, false, false, false, false);
     }
 
     /// Micro coupé, ou pris par autre chose : rien de ce qui a été entendu n'est gardé.
@@ -220,9 +223,18 @@ impl Call {
         let text = hear(&self.clip);
         let level = loudness(&self.clip);
         // Dans des haut-parleurs, sa propre voix est parfois mal comprise : il faut aussi que le son soit plus fort qu'elle.
-        if interrupts(&text, script, asking, done, !echo || self.burst || level > mine * 1.15) {
-            self.cut = true;
-            return Step::Interrupt;
+        match interrupts(&text, script, asking, done, !echo || self.burst || level > mine * 1.15) {
+            Voice::Likely if echo && !self.doubt && !done => {
+                // Un écho mal compris ressemble parfois à quelqu'un d'autre : on réécoute avec un peu plus de son.
+                self.doubt = true;
+                self.check = self.clip.len() + secs(35);
+                return Step::Nothing;
+            }
+            Voice::Fine => self.doubt = false,
+            _ => {
+                self.cut = true;
+                return Step::Interrupt;
+            }
         }
         if !self.burst && is_echo(&text, script) {
             keep(&mut self.echoes, level, 5);
@@ -269,11 +281,13 @@ impl Call {
             }
             text = without_echo(&text, &script);
         }
+        if only_stop(&text) {
+            // S'il attendait une réponse, « stop » veut dire « non » ; « attends » lui demande de patienter.
+            let no = words(&text).iter().any(|w| ["stop", "stoppe", "arrete", "arretez", "arreter"].contains(&w.as_str()));
+            return if asking && no { Step::Said("Non.".into()) } else { Step::Hush };
+        }
         if cut {
             text = without_stop(&text, asking);
-        }
-        if !worth(&text, asking) && words(&text).iter().any(|w| STOPS.contains(&w.as_str())) {
-            return Step::Hush;
         }
         if !worth(&text, asking) || self.is_far(level) {
             return Step::Silence;
@@ -304,14 +318,29 @@ fn words(t: &str) -> Vec<String> {
 const FILLERS: &[&str] = &["euh", "heu", "hum", "hm", "hmm", "mm", "mmh", "mhm", "ah", "oh", "eh", "he", "hein", "pff", "bah", "ben", "bon", "uh", "um", "aha", /* mots anglais inventés sur un bruit */ "yeah", "thank", "thanks", "you", "so", "vine", "here"];
 /// Ce qu'on dit en écoutant, sans vouloir interrompre ni rien demander.
 const NODS: &[&str] = &["ok", "okay", "oui", "ouais", "ouaip", "d", "accord", "ca", "marche", "super", "cool", "bien", "tres", "parfait", "exact", "voila", "nickel", "genial", "je", "vois", "c", "est", "note", "compris", "entendu", "top", "alors"];
-/// Ce qui fait taire Jarvis à coup sûr.
-const STOPS: &[&str] = &["stop", "attends", "attendez", "attend", "arrete", "arretez", "arreter", "chut", "silence", "tais", "taisez", "suffit", "jarvis", "pardon"];
-/// Mots de liaison : ils ne disent pas qui parle.
-const SMALL: &[&str] = &["a", "au", "aux", "ce", "cet", "cette", "d", "dans", "de", "des", "du", "en", "et", "est", "il", "l", "la", "le", "les", "n", "ne", "on", "ou", "par", "pour", "qu", "que", "qui", "s", "se", "sur", "un", "une", "vous", "y"];
+/// Ce qui fait taire Jarvis à coup sûr. « Atten » : « attends », souvent entendu ainsi.
+const STOPS: &[&str] = &["stop", "stoppe", "attends", "attendez", "attend", "atten", "attent", "arrete", "arretez", "arreter", "chut", "silence", "tais", "taisez", "suffit", "jarvis", "pardon"];
+/// Petits mots courants : ils ne disent pas qui parle, et la reconnaissance en invente quand elle entend mal.
+const SMALL: &[&str] = &[
+    "a", "ai", "as", "au", "aussi", "aux", "avec", "bien", "c", "ce", "cet", "cette", "comme", "d", "dans", "de", "des", "donc", "du", "elle", "en", "encore", "est", "et", "ete", "etre", "fait", "il", "ils", "j", "je", "l", "la", "le", "les", "leur", "m", "ma", "mais", "mes", "moins", "mon",
+    "n", "ne", "nous", "on", "ont", "ou", "par", "pas", "peu", "plus", "pour", "puis", "qu", "quand", "que", "qui", "s", "sa", "se", "ses", "si", "son", "sont", "sur", "t", "ta", "tes", "ton", "tous", "tout", "tres", "tu", "un", "une", "va", "vous", "y",
+];
 const NUMBERS: &[&str] = &[
     "zero", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze", "treize", "quatorze", "quinze", "seize", "vingt", "vingts", "trente", "quarante", "cinquante", "soixante", "cent", "cents", "mille", "virgule", "euro", "euros",
     "centimes", "pourcent", "degre", "degres", "heure", "heures", "h", "minute", "minutes",
 ];
+
+/// Mot qui demande le silence.
+fn stops(w: &str) -> bool {
+    STOPS.contains(&w) && w != "jarvis"
+}
+
+/// « Attends, stop. » : seulement le silence. « Arrête la musique » est un ordre.
+fn only_stop(text: &str) -> bool {
+    let w = words(text);
+    let small = |x: &String| stops(x) || x.chars().count() <= 4 || FILLERS.contains(&x.as_str()) || NODS.contains(&x.as_str()) || SMALL.contains(&x.as_str());
+    w.len() <= 5 && w.iter().any(|x| stops(x) && x != "pardon") && w.iter().all(small)
+}
 
 fn like(a: &str, b: &str) -> bool {
     a == b || {
@@ -341,31 +370,40 @@ fn is_echo(text: &str, script: &str) -> bool {
     other * 4 <= all || (other == 1 && all <= 3 && sure)
 }
 
-/// Quelqu'un veut-il prendre la parole pendant que Jarvis parle ? `done` : la phrase est finie ; `louder` : c'est plus fort que sa voix.
-fn interrupts(text: &str, script: &str, asking: bool, done: bool, louder: bool) -> bool {
+/// Quelqu'un veut-il prendre la parole pendant que Jarvis parle ?
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Voice {
+    /// Non : c'est Jarvis, ou quelqu'un qui acquiesce.
+    Fine,
+    /// Sans doute : des mots qui ne sont pas de lui.
+    Likely,
+    /// « Stop », « attends » : aucun doute.
+    Sure,
+}
+
+/// `done` : la phrase est finie ; `louder` : c'est plus fort que la voix de Jarvis.
+fn interrupts(text: &str, script: &str, asking: bool, done: bool, louder: bool) -> Voice {
     let known = words(script);
     let mut heard = words(text);
-    // « Atten » vaut « attends », mais « ouais » n'est pas « tais ».
-    let near = |a: &str, b: &str| a == b || (a.len() > 4 && heard::distance(a, b) * 3 <= a.len().max(b.len()));
-    let new = |list: &[&str]| heard.iter().any(|w| list.iter().any(|x| near(w, x)) && !known.iter().any(|k| like(w, k)));
+    let new = |list: &[&str]| heard.iter().any(|w| list.contains(&w.as_str()) && !known.iter().any(|k| like(w, k)));
     if new(STOPS) {
-        return true;
+        return Voice::Sure;
     }
     if !louder {
-        return false;
+        return Voice::Fine;
     }
     if new(&["non"]) || (asking && new(&["oui", "ouais", "vas", "ok", "okay", "accord"])) {
-        return true;
+        return Voice::Likely;
     }
     if !done {
         // Le dernier mot est coupé en plein milieu : il est souvent mal compris.
         heard.pop();
     }
     if heard.iter().all(|w| NODS.contains(&w.as_str()) || FILLERS.contains(&w.as_str())) {
-        return false;
+        return Voice::Fine;
     }
     let (other, all) = foreign(&heard.join(" "), script);
-    other >= 2 && other * 2 >= all
+    if other >= 2 && other * 2 >= all { Voice::Likely } else { Voice::Fine }
 }
 
 /// Retire du début les mots de Jarvis, jusqu'au premier qui n'est pas de lui.
@@ -379,7 +417,7 @@ fn without_echo(text: &str, script: &str) -> String {
 
 /// « Attends, stop. » a fait son effet : seul ce qui suit est une demande.
 fn without_stop(text: &str, asking: bool) -> String {
-    let skip = |w: &str| words(w).iter().all(|x| (STOPS.contains(&x.as_str()) && x != "jarvis") || FILLERS.contains(&x.as_str()) || (!asking && ["ok", "okay", "toi", "vous", "deux", "secondes", "seconde", "une"].contains(&x.as_str())));
+    let skip = |w: &str| words(w).iter().all(|x| stops(x) || FILLERS.contains(&x.as_str()) || (!asking && ["ok", "okay", "toi", "vous", "deux", "secondes", "seconde", "une"].contains(&x.as_str())));
     let list: Vec<&str> = text.split_whitespace().collect();
     let from = list.iter().position(|w| !skip(w)).unwrap_or(list.len());
     // « Arrête la musique » reste un ordre.
@@ -399,8 +437,7 @@ fn worth(text: &str, asking: bool) -> bool {
     if asking {
         return true;
     }
-    // Seuls, « stop » ou « attends » ne demandent que le silence.
-    !w.iter().all(|x| filler(x) || NODS.contains(&x.as_str()) || (STOPS.contains(&x.as_str()) && x != "jarvis" && x != "pardon"))
+    !only_stop(text) && !w.iter().all(|x| filler(x) || NODS.contains(&x.as_str()))
 }
 
 /// Phrase laissée en suspens (« combien j'ai dépensé en… ») : on laisse le temps de finir.
@@ -424,23 +461,29 @@ mod tests {
 
     const SCRIPT: &str = "Vous avez dépensé 74,50 € en restaurants ce mois-ci, soit 14,50 € de plus que le mois dernier.";
 
+    fn fine(text: &str, script: &str, asking: bool, done: bool, louder: bool) -> bool {
+        interrupts(text, script, asking, done, louder) == Voice::Fine
+    }
+
     #[test]
     fn knows_its_own_voice() {
         for t in ["Vous avez dépensé 74 euros 50 en restaurants.", "En restaurant ce mois-ci, soit quatorze", "Avait dépensé", "de plus que le mois dernier", "Dépenser 74,50 euros en restaurants, ce moi ci"] {
-            assert!(is_echo(t, SCRIPT) && !interrupts(t, SCRIPT, false, true, true), "{t}");
+            assert!(is_echo(t, SCRIPT) && fine(t, SCRIPT, false, true, true), "{t}");
         }
         for t in ["Attends.", "Atten stop.", "Stop, stop.", "Non, je voulais dire en transport.", "Jarvis ?", "Et le pétrole, il a monté ?", "dépensé 74 euros Attends attends"] {
-            assert!(interrupts(t, SCRIPT, false, true, true), "{t}");
+            assert!(!fine(t, SCRIPT, false, true, true), "{t}");
         }
         // On acquiesce sans l'interrompre ; mais « oui » répond à sa question.
         for t in ["Oui.", "OK, d'accord.", "Ouais ouais", "Hum.", ""] {
-            assert!(!interrupts(t, SCRIPT, false, true, true), "{t}");
+            assert!(fine(t, SCRIPT, false, true, true), "{t}");
         }
-        assert!(interrupts("Oui.", "25 € en restaurants, hier. Je note ?", true, true, true));
+        assert!(!fine("Oui.", "25 € en restaurants, hier. Je note ?", true, true, true));
         // Sa propre voix mal comprise : pas plus forte que d'habitude, donc ce n'est personne.
-        assert!(!interrupts("Avec some a vingt ours et mimosa", "Un dîner avec Sam à 20 h.", false, true, false));
-        assert!(!interrupts("Maintenant vous avez le dentier", "Demain, vous avez le dentiste à 15 h.", false, false, true));
-        assert!(!interrupts("Quelqu'un vous attends à la boutique", "Un point fournisseur vous attend à 14 h.", false, true, false));
+        assert!(fine("Avec some a vingt ours et mimosa", "Un dîner avec Sam à 20 h.", false, true, false));
+        assert!(fine("Le processeur est un peu plus de la", "Tout va bien, le processeur est à 12 %.", false, false, true));
+        assert!(fine("La carte graphique est assez.", "La carte graphique est à 71 °C.", false, false, true));
+        assert!(fine("Maintenant vous avez le dentier", "Demain, vous avez le dentiste à 15 h.", false, false, true));
+        assert!(fine("Quelqu'un vous attends à la boutique", "Un point fournisseur vous attend à 14 h.", false, true, false));
         assert!(!is_echo("Oui, note.", "25 € en restaurants, hier. Je note ?") && !is_echo("Oui ajoute-le", "25 € en restaurants, hier. Je l'ajoute ?"));
     }
 
@@ -450,6 +493,13 @@ mod tests {
         assert_eq!(without_stop("Attends, stop. Combien le mois dernier ?", false), "Combien le mois dernier ?");
         assert_eq!(without_stop("Arrête la musique.", false), "Arrête la musique.");
         assert_eq!(without_stop("Stop.", false), "");
+        assert_eq!(without_stop("Atten stop.", false), "");
+        for t in ["Atten stop.", "Aton stop.", "Attends, stop, stop.", "Tais-toi.", "Chut !"] {
+            assert!(only_stop(t) && !worth(t, false), "{t}");
+        }
+        for t in ["Arrête la musique.", "Pardon ?", "Jarvis ?", "Stop, et demain ?", "La carte graphique est assez chaude"] {
+            assert!(!only_stop(t) && worth(t, false), "{t}");
+        }
         assert!(!worth("Euh…", false) && !worth("OK, super.", false) && !worth("Stop.", false) && !worth("", true));
         assert!(worth("Oui.", true) && worth("Ok", true) && worth("Merci.", false) && worth("Jarvis ?", false) && worth("Et demain ?", false));
     }
