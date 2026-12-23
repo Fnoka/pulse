@@ -201,6 +201,8 @@ export function Bar() {
           if (p && !error) invoke("jarvis_hide").catch(() => {});
           return false;
         });
+        // La barre dépliée laisse le temps de lire, puis se retire si on ne s'en sert pas.
+        if (!error) window.setTimeout(() => !inCall.current && invoke("jarvis_rest").catch(() => {}), 2500);
       }),
       listen("jarvis://tuck", () => {
         flushSync(() => setPill(true));
@@ -398,9 +400,7 @@ export function Bar() {
   useEffect(() => {
     // En appel, il écoute sans arrêt : seule sa voix retient la barre.
     if (busy || pending || cards || hovered || small || (call ? voice.state === "speaking" : voice.state !== "idle" && voice.state !== "error")) return;
-    const id = window.setTimeout(() => {
-      if (!document.hasFocus()) invoke(call ? "jarvis_tuck" : "jarvis_hide").catch(() => {});
-    }, call ? TUCK_AFTER : 12_000);
+    const id = window.setTimeout(() => invoke("jarvis_rest").catch(() => {}), call ? TUCK_AFTER : 12_000);
     return () => window.clearTimeout(id);
   }, [busy, pending, cards, hovered, voice.state, talk, small, !!call]);
 

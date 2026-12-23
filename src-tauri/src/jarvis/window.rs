@@ -131,6 +131,13 @@ pub fn tuck(app: &AppHandle) {
     let _ = app.emit_to(LABEL, "jarvis://tuck", ());
 }
 
+/// Plus rien de nouveau : la barre se range d'elle-même, sauf si on est en train de s'en servir.
+pub fn rest(app: &AppHandle) {
+    if app.get_webview_window(LABEL).map(|w| !is_active(&w)).unwrap_or(false) && is_open(app) {
+        tuck(app);
+    }
+}
+
 /// Affiche la barre au premier plan, sans lui donner la main.
 fn reveal(w: &WebviewWindow) {
     #[cfg(windows)]
@@ -178,9 +185,7 @@ pub fn on_blur(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-        if app.get_webview_window(LABEL).map(|w| !is_active(&w)).unwrap_or(false) && is_open(&app) {
-            tuck(&app);
-        }
+        rest(&app);
     });
 }
 

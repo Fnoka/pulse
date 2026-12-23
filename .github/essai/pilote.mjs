@@ -146,14 +146,18 @@ if (process.env.PULSE_VOIX) {
     return expect(big.active && big.l > 600 && small.visible && !small.active && small.l < 500, "Échap", { big, small });
   });
   await step("appel, micro coupé", async () => {
+    await call("jarvis_open");
+    await wait(800);
     const n = (await talk()).length;
     await call("voice_call_mute", { muted: true });
     await play("restaurants");
     await wait(2500);
     await call("voice_call_mute", { muted: false });
-    return expect((await talk()).length === n, "il écoutait encore", await talk());
+    const m = await talk();
+    await bar.keyboard.press("Escape");
+    return expect(n === 2 && m.length === n, "il écoutait encore", m);
   });
-  await step("appel, au revoir", async () => { await play("adieu"); await until("raccroché", async () => !(await state())); await wait(1500); const f = look(); return expect(!f.visible, "la barre reste affichée", f); });
+  await step("appel, au revoir", async () => { await play("adieu"); await until("raccroché", async () => !(await state())); await until("barre retirée", () => !look().visible, 9000); return JSON.stringify(look()); });
   await step("croix de la barre", async () => {
     await call("jarvis_open");
     await wait(1500);
@@ -196,6 +200,20 @@ for (let i = 1; i <= 4; i++) {
   await step(`fermeture ${i}`, quit);
   await step(`relance ${i}`, async () => { await start(); await wait(9000); });
 }
+await step("nouveautés, après une mise à jour", async () => {
+  // Comme si la version d'avant venait d'être remplacée.
+  await call("settings_set", { key: "app.newsSeen", value: "1.3.1" });
+  await quit();
+  await start();
+  await page.waitForSelector(".news", { timeout: 20000 });
+  const title = await page.locator(".news h3").allTextContents();
+  await page.click("text=Compris");
+  await wait(600);
+  const seen = await call("settings_get", { key: "app.newsSeen" });
+  const now = JSON.stringify(JSON.parse(await call("app_info")).version);
+  if (seen !== now || (await page.locator(".news").count())) throw new Error("fenêtre ou version vue : " + seen);
+  return title.join(" | ");
+});
 // L'identité vient du coffre-fort de Windows.
 await step("messages, reconnexion après relance", online);
 await step("messages, tout quitter", async () => {

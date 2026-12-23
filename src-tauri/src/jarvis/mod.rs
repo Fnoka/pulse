@@ -984,6 +984,12 @@ pub fn jarvis_tuck(app: AppHandle) {
     window::tuck(&app);
 }
 
+/// La même chose, sauf si la barre est la fenêtre active.
+#[tauri::command]
+pub fn jarvis_rest(app: AppHandle) {
+    window::rest(&app);
+}
+
 #[tauri::command]
 pub fn jarvis_resize(app: AppHandle, height: f64, pill: bool) {
     window::resize(&app, height, pill);
