@@ -149,6 +149,8 @@ export interface VoiceConfig {
   voiceName: string;
   /** modèle rapide plutôt que le plus naturel */
   fast: boolean;
+  /** respirations, pauses et ton (modèle naturel) */
+  expressive: boolean;
   speed: number;
   volume: number;
   duck: boolean;

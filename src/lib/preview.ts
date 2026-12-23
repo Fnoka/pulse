@@ -133,7 +133,7 @@ export async function previewInvoke<T>(cmd: string, args?: Record<string, unknow
     case "settings_set": mem[a.key] = a.value; return null as T;
     case "system_snapshot": return snapshot() as T;
     case "voice_status": return {
-      config: (mem.voice ??= { enabled: true, wake: false, wakeInGame: true, mic: "", reply: true, voiceId: "", voiceName: "", fast: false, speed: 1, volume: 0.9, duck: true }),
+      config: (mem.voice ??= { enabled: true, wake: false, wakeInGame: true, mic: "", reply: true, voiceId: "", voiceName: "", fast: false, expressive: true, speed: 1, volume: 0.9, duck: true }),
       installed: !new URLSearchParams(location.search).has("sansvoix"), installing: false, bytes: 488251891, mics: [{ id: "a", name: "Micro (USB)" }], hasKey: !!mem.voiceKey, wakeOn: !!(mem.voice as any).wake, wakeError: null,
     } as T;
     case "voice_configure": mem.voice = a.value; return null as T;

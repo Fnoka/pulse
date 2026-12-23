@@ -224,9 +224,14 @@ export function VoiceSettings() {
             <button className="btn sm" disabled={!s.hasKey || !voiceId.trim() || saving != null}>{saving === "voice" ? "Essai…" : "Utiliser"}</button>
           </form>
         </Row>
-        <Row label="Rendu" hint={c.fast ? "Répond plus vite et coûte deux fois moins de crédits" : "Le plus naturel. La vitesse est celle de la voix"}>
+        <Row label="Rendu" hint={c.fast ? "Eleven Flash v2.5 : répond plus vite, deux fois moins de crédits, sans expressions" : "Eleven v4 : le plus naturel. La vitesse est celle de la voix"}>
           <Seg value={c.fast ? "fast" : "best"} onChange={(v) => change({ fast: v === "fast" })} options={[{ value: "best", label: "Naturel" }, { value: "fast", label: "Rapide" }]} />
         </Row>
+        {!c.fast && (
+          <Row label="Expressions" hint="Respirations, soupirs, voix plus grave ou plus aiguë selon ce qu'il annonce">
+            <Switch on={c.expressive} onChange={(expressive) => change({ expressive })} label="Expressions" />
+          </Row>
+        )}
         {c.fast && (
           <Row label="Vitesse" hint={`${Math.round(speed * 100)} %`}>
             <div style={{ width: 200 }}><Range value={speed * 100} min={70} max={120} step={5} onChange={(v) => setSpeed(v / 100)} onCommit={(v) => change({ speed: v / 100 })} /></div>

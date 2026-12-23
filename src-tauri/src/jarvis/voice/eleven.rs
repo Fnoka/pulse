@@ -235,13 +235,14 @@ mod tests {
         let e: AppError = s.say("AAAAAAAAAAAAAAAAAAAA", "x", CALM).await.err().unwrap().into();
         assert!(e.to_string().contains("Voix introuvable"), "{e}");
         if let Ok(voice) = std::env::var("PULSE_TEST_ELEVENLABS_VOICE") {
-            for fast in [false, true] {
+            let ears = std::env::var("PULSE_TEST_VOICE").ok().map(|r| super::super::engine::Ears::load(std::path::Path::new(&r)).unwrap());
+            for (n, text) in std::env::var("PULSE_TEST_ELEVENLABS_SAY").unwrap_or("Vous avez dépensé 74,50 € en restaurants. Le budget est dépassé de 14,50 €.".into()).split('|').enumerate() {
+                let sent = super::super::tone::direct(&super::super::spoken::plain(text), n);
                 let t = std::time::Instant::now();
-                let text = super::super::spoken::spoken("1 240,50 € de ventes ce mois-ci, et le PC est à 48 °C. Rendez-vous le 21 décembre à 14:05.");
-                let sound = s.say(&voice, &text, Style { fast, speed: 1.0 }).await.unwrap();
-                println!("rapide {fast} : {:.1} s de son en {:.1} s", sound.seconds(), t.elapsed().as_secs_f32());
-                if let Ok(root) = std::env::var("PULSE_TEST_VOICE") {
-                    println!("   -> {}", super::super::engine::Ears::load(std::path::Path::new(&root)).unwrap().hear(&sound));
+                let sound = s.say(&voice, &sent, CALM).await.unwrap();
+                println!("envoyé  : {sent}\n   {:.1} s de son en {:.1} s", sound.seconds(), t.elapsed().as_secs_f32());
+                if let Some(e) = &ears {
+                    println!("entendu : {}", e.hear(&sound));
                 }
             }
         }

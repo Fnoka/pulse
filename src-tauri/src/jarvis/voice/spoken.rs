@@ -224,6 +224,31 @@ pub fn spoken(text: &str) -> String {
     out.trim_matches(|c: char| c.is_whitespace() || c == ',').to_string()
 }
 
+/// Texte pour le modèle v4, qui lit lui-même chiffres et symboles : on ne retire que ce qui ne se dit pas.
+/// Les crochets d'un libellé deviennent des virgules, pour ne pas passer pour une indication de jeu.
+pub fn plain(text: &str) -> String {
+    let t = URL.replace_all(text, "");
+    let mut flat = String::with_capacity(t.len());
+    for c in t.chars() {
+        match c {
+            '*' | '_' | '`' | '#' | '•' | '\u{a0}' | '\u{202f}' => flat.push(' '),
+            '[' | ']' | '(' | ')' | '{' | '}' | '<' | '>' | '|' => flat.push_str(", "),
+            c => flat.push(c),
+        }
+    }
+    let t = flat;
+    let t = SPACES.replace_all(&t, " ");
+    let t = LOOSE.replace_all(&t, "$1");
+    // « Titre,, suite » : une seule virgule.
+    let mut out = String::with_capacity(t.len());
+    for c in t.chars() {
+        if !(c == ',' && out.trim_end().ends_with(',')) {
+            out.push(c);
+        }
+    }
+    out.trim_matches(|c: char| c.is_whitespace() || c == ',').to_string()
+}
+
 /// Phrases à dire l'une après l'autre : la première part sans attendre la suite.
 pub fn sentences(text: &str) -> Vec<String> {
     const LONG: usize = 180;
@@ -283,6 +308,14 @@ mod tests {
             assert_eq!(spoken(t), w, "{t}");
         }
         assert!(!spoken("Processeur à 12 %, 3 500 tours, RTX 4060 Ti, 90 j, 2 s").chars().any(|c| c.is_ascii_digit() || c == '%'));
+    }
+
+    #[test]
+    fn keeps_figures_for_v4() {
+        assert_eq!(plain("1\u{a0}240,50\u{a0}€ le 21/12, voir https://exemple.fr/a."), "1 240,50 € le 21/12, voir");
+        // Un libellé ne peut pas glisser une indication de jeu.
+        assert_eq!(plain("Dîner [shouting] chez Sam (20 h)"), "Dîner, shouting, chez Sam, 20 h");
+        assert!(!plain("[gunshot] x").contains('['));
     }
 
     #[test]

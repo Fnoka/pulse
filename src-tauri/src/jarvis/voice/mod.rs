@@ -9,6 +9,7 @@ mod engine;
 pub(crate) mod heard;
 mod models;
 mod spoken;
+mod tone;
 mod wake;
 
 pub use heard::distance;
@@ -57,6 +58,8 @@ pub struct Config {
     pub voice_name: String,
     /// Modèle rapide plutôt que le plus naturel.
     pub fast: bool,
+    /// Respirations, pauses et ton selon le propos (modèle naturel seulement).
+    pub expressive: bool,
     pub speed: f32,
     pub volume: f32,
     /// Baisser la musique pendant l'écoute et la réponse.
@@ -65,7 +68,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { enabled: true, wake: false, wake_in_game: true, mic: String::new(), reply: true, voice_id: String::new(), voice_name: String::new(), fast: false, speed: 1.0, volume: 0.9, duck: true }
+        Config { enabled: true, wake: false, wake_in_game: true, mic: String::new(), reply: true, voice_id: String::new(), voice_name: String::new(), fast: false, expressive: true, speed: 1.0, volume: 0.9, duck: true }
     }
 }
 
@@ -89,6 +92,8 @@ pub struct VoiceState {
     ears: Mutex<Option<Arc<Ears>>>,
     /// Petites phrases déjà dites (« C'est noté. ») : rejouées sans dépenser de crédits.
     said: Mutex<Vec<(String, Arc<Sound>)>>,
+    /// Façon de dire la prochaine réponse.
+    take: AtomicU64,
     used: Mutex<Instant>,
     recorder: Mutex<Option<Recorder>>,
     /// Numéro de l'appui en cours : un relâchement ou un nouvel appui l'invalide.
@@ -124,6 +129,7 @@ impl VoiceState {
             keys: Mutex::new(None),
             ears: Mutex::new(None),
             said: Mutex::new(vec![]),
+            take: AtomicU64::new(0),
             used: Mutex::new(Instant::now()),
             recorder: Mutex::new(None),
             press: AtomicU64::new(0),
@@ -504,7 +510,7 @@ async fn fetch(app: &AppHandle, text: &str, c: &Config) -> AppResult<Arc<Sound>>
         return Ok(s.clone());
     }
     let sound = Arc::new(Service::saved()?.say(&c.voice_id, text, Style { fast: c.fast, speed: c.speed }).await?);
-    if text.chars().count() <= 80 {
+    if text.chars().count() <= 110 {
         let mut said = st.said.lock();
         if said.len() >= 30 {
             said.remove(0);
@@ -514,20 +520,34 @@ async fn fetch(app: &AppHandle, text: &str, c: &Config) -> AppResult<Arc<Sound>>
     Ok(sound)
 }
 
-/// Lit un texte. Un nouvel appel, Échap ou le raccourci l'interrompt.
-async fn say(app: &AppHandle, text: &str, c: &Config) -> AppResult<()> {
-    hush(app);
-    let st = app.state::<VoiceState>();
-    let id = st.speech.load(Ordering::Relaxed);
-    let current = |app: &AppHandle| app.state::<VoiceState>().speech.load(Ordering::Relaxed) == id;
-    // Lues ensemble, les phrases gardent une intonation naturelle.
+/// Ce qui est envoyé à ElevenLabs, en morceaux. Lues ensemble, les phrases gardent une intonation naturelle.
+fn script(text: &str, c: &Config, take: usize) -> Vec<String> {
     let mut parts: Vec<String> = vec![];
-    for s in spoken::sentences(text).iter().map(|s| spoken::spoken(s)).filter(|s| !s.is_empty()) {
+    let ready = |s: &String| if c.fast { spoken::spoken(s) } else { spoken::plain(s) };
+    for s in spoken::sentences(text).iter().map(ready).filter(|s| !s.is_empty()) {
         match parts.last_mut() {
             Some(p) if p.chars().count() + s.chars().count() < CHUNK => *p += &format!(" {s}"),
             _ => parts.push(s),
         }
     }
+    if c.expressive && !c.fast {
+        parts.iter_mut().for_each(|p| *p = tone::direct(p, take));
+    }
+    parts
+}
+
+/// Lit un texte, à chaque fois un peu différemment.
+async fn say(app: &AppHandle, text: &str, c: &Config) -> AppResult<()> {
+    let take = app.state::<VoiceState>().take.fetch_add(1, Ordering::Relaxed) as usize % tone::TAKES;
+    perform(app, script(text, c, take), c).await
+}
+
+/// Un nouvel appel, Échap ou le raccourci interrompt la lecture.
+async fn perform(app: &AppHandle, parts: Vec<String>, c: &Config) -> AppResult<()> {
+    hush(app);
+    let st = app.state::<VoiceState>();
+    let id = st.speech.load(Ordering::Relaxed);
+    let current = |app: &AppHandle| app.state::<VoiceState>().speech.load(Ordering::Relaxed) == id;
     let mut player: Option<Player> = None;
     for part in parts {
         let sound = fetch(app, &part, c).await?;
@@ -730,15 +750,17 @@ pub async fn voice_choose(app: AppHandle, id: String) -> AppResult<String> {
     let id = eleven::voice_id(&id).ok_or_else(|| AppError::msg("Identifiant non reconnu : il contient 20 lettres et chiffres."))?;
     let name = Service::saved()?.name(&id).await?.unwrap_or_default();
     let mut c = Config { voice_id: id, voice_name: name.clone(), ..config(&app) };
-    fetch(&app, HELLO, &c).await?;
+    let hello = script("Bonjour, c'est Jarvis.", &c, 0);
+    for part in &hello {
+        fetch(&app, part, &c).await?;
+    }
     // Réglages relus : ils ont pu changer pendant l'essai.
     c = Config { voice_id: c.voice_id, voice_name: c.voice_name, ..config(&app) };
     settings::set_raw(&app.state::<Db>(), CONFIG, &serde_json::to_value(&c)?)?;
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = say(&app, HELLO, &c).await {
+        if let Err(e) = perform(&app, hello, &c).await {
             log::warn!("essai de la voix : {e}");
         }
     });
     Ok(name)
 }
-const HELLO: &str = "Bonjour, c'est Jarvis.";
