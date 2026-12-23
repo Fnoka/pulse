@@ -61,7 +61,7 @@ await step("premier lancement", async () => { await start(); await wait(18000); 
 if (!page) process.exit(2); // rien à piloter : l'essai ne vaut rien
 await step("voix, état", () => call("voice_status"));
 await step("prénom", async () => { const ui = JSON.parse(await call("settings_get", { key: "ui" })) ?? {}; return call("settings_set", { key: "ui", value: { ...ui, userName: "Léa" } }); });
-await step("OK Jarvis activé", async () => { const r = await voice({ wake: true }); await wait(8000); return r + " " + (await call("voice_status")); });
+await step("OK Jarvis activé", async () => { await voice({ wake: true }); await wait(8000); const s = JSON.parse(await call("voice_status")); return `à l'écoute : ${s.wakeOn}, ${s.wakeError ?? "aucune erreur"}`; });
 await step("lire une phrase", () => call("voice_speak", { text: "Bonjour. Ceci est un essai de la voix." }));
 await step("lecture", () => wait(6000));
 await step("cinq réglages de voix d'affilée", async () => { await Promise.all([0.8, 0.9, 1, 1.1, 1.2].map((speed) => voice({ speed }))); await wait(8000); });
@@ -115,7 +115,11 @@ if (process.env.PULSE_VOIX) {
   });
   await step("appel, décrocher", async () => {
     await bar.click('[aria-label="Appeler Jarvis"]');
-    await until("micro ouvert", async () => (await state())?.live);
+    await until("micro ouvert", async () => {
+      const why = await bar.locator(".jv-heard").textContent({ timeout: 50 }).catch(() => null);
+      if (why) throw new Error("message affiché : " + why);
+      return (await state())?.live;
+    });
     await wait(4000);
     return JSON.stringify(await state());
   });

@@ -90,7 +90,16 @@ pub struct Live {
 impl Live {
     pub fn open(mic: &str) -> AppResult<Self> {
         let device = input(mic)?;
-        let fail = |e: cpal::Error| AppError::msg(format!("Micro inaccessible : {e}"));
+        let fail = |e: cpal::Error| {
+            let why = e.to_string();
+            // Réglage de confidentialité de Windows, en anglais ou en français.
+            let forbidden = ["denied", "refus", "os error 5)", "0x80070005"].iter().any(|k| why.contains(k));
+            AppError::msg(if forbidden {
+                "Windows interdit le micro à Pulse. Dans les Paramètres de Windows, ouvrez « Confidentialité et sécurité », « Microphone », et autorisez les applications de bureau.".into()
+            } else {
+                format!("Micro inaccessible : {why}")
+            })
+        };
         let config = device.default_input_config().map_err(fail)?;
         let (buf, broken) = (Arc::new(Mutex::new(vec![])), Arc::new(AtomicBool::new(false)));
         let (b, k) = (buf.clone(), broken.clone());

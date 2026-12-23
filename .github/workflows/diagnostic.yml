@@ -25,6 +25,16 @@ jobs:
           node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          cache-on-failure: true
+      - name: Retélécharger la bibliothèque de voix
+        shell: bash
+        working-directory: src-tauri
+        run: |
+          rm -rf target/sherpa-onnx-prebuilt
+          cargo clean --release -p sherpa-onnx-sys
       - name: Construire cette version
         shell: pwsh
         run: |
@@ -38,6 +48,18 @@ jobs:
         shell: pwsh
         run: |
           Get-CimInstance Win32_SoundDevice | ForEach-Object { "son : $($_.Name) $($_.Status)" }
+          # Ces machines interdisent le micro à toutes les applications, contrairement à un PC ordinaire.
+          foreach ($racine in "HKLM:", "HKCU:") {
+            foreach ($fin in "", "\NonPackaged") {
+              $cle = "$racine\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone$fin"
+              if (-not (Test-Path $cle)) { New-Item $cle -Force | Out-Null }
+              Set-ItemProperty $cle Value Allow
+            }
+          }
+          $regle = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy"
+          if (-not (Test-Path $regle)) { New-Item $regle -Force | Out-Null }
+          Set-ItemProperty $regle LetAppsAccessMicrophone 1 -Type DWord
+          Restart-Service camsvc -Force -ErrorAction SilentlyContinue
           $voix = "$env:LOCALAPPDATA\app.pulse.dashboard\voix"
           New-Item -ItemType Directory -Force $voix | Out-Null
           if (Test-Path voix) { Copy-Item voix\* $voix -Recurse }
