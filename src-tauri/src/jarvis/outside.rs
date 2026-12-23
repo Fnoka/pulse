@@ -173,7 +173,8 @@ fn entities(s: &str) -> String {
 fn plain(s: &str) -> String {
     re!(TAGS, r"(?s)<!--.*?-->|<[^>]*>");
     let s = entities(&s.replace("<![CDATA[", "").replace("]]>", ""));
-    entities(&TAGS.replace_all(&s, " ")).split_whitespace().collect::<Vec<_>>().join(" ").replace(" ,", ",").replace(" .", ".")
+    // Les drapeaux et dessins des journaux ne se lisent pas à voix haute.
+    entities(&TAGS.replace_all(&s, " ")).replace(super::is_emoji, " ").split_whitespace().collect::<Vec<_>>().join(" ").replace(" ,", ",").replace(" .", ".")
 }
 
 /// Coupe à la fin d'une phrase.
@@ -952,7 +953,7 @@ mod tests {
     }
 
     const RSS: &str = r#"<?xml version="1.0"?><rss><channel><title><![CDATA[franceinfo - Les Titres]]></title>
-<item><title><![CDATA[DIRECT. Guerre en Ukraine : une trêve de No&euml;l en discussion]]></title><description><![CDATA[<p>Les n&eacute;gociations avancent. Elles reprendront lundi.</p>]]></description><link>https://www.franceinfo.fr/a.html</link><pubDate>Wed, 23 Dec 2026 19:00:00 +0100</pubDate></item>
+<item><title><![CDATA[DIRECT. Guerre en Ukraine : une trêve de No&euml;l en discussion]]></title><description><![CDATA[<p>🇺🇦Les n&eacute;gociations avancent. Elles reprendront lundi.</p>]]></description><link>https://www.franceinfo.fr/a.html</link><pubDate>Wed, 23 Dec 2026 19:00:00 +0100</pubDate></item>
 <item><title>Verglas : quatre d&#233;partements en vigilance &amp; prudence</title><description>&lt;p&gt;Prudence sur les routes.&lt;/p&gt;</description><link>https://www.franceinfo.fr/b.html</link><pubDate>Wed, 23 Dec 2026 18:00:00 +0100</pubDate></item>
 <item><title>Une vieille histoire qui traîne encore</title><link>https://www.franceinfo.fr/c.html</link><pubDate>Wed, 02 Dec 2026 18:00:00 +0100</pubDate></item></channel></rss>"#;
 
