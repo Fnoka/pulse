@@ -81,10 +81,12 @@ pub fn direct(text: &str, take: usize) -> String {
         let mut line = String::new();
         // Le ton dure jusqu'à la prochaine indication : on ne la répète pas.
         if next != mood {
-            if i > 0 {
+            let tag = next.tag(take);
+            // Un soupir ou un rire fait déjà la pause : les deux ensemble laissent plus de deux secondes de silence.
+            if i > 0 && !["[sighs]", "[exhales]", "[chuckles]"].iter().any(|b| tag.starts_with(b)) {
                 line += "[short pause] ";
             }
-            line += next.tag(take);
+            line += tag;
             line.push(' ');
         } else if i > 0 && out.last().map(|l| l.chars().count() > 45).unwrap_or(false) {
             line += "[inhales] ";
@@ -108,7 +110,7 @@ mod tests {
     fn follows_the_meaning() {
         for (said, want) in [
             // Le ton change avec le propos, une seule fois.
-            ("74,50 €. Le budget est dépassé de 14,50 €.", "74,50 €. [short pause] [sighs] [deep voice] Le budget est dépassé de 14,50 €."),
+            ("74,50 €. Le budget est dépassé de 14,50 €.", "74,50 €. [sighs] [deep voice] Le budget est dépassé de 14,50 €."),
             ("25 € en restaurants, hier. Je note ?", "25 € en restaurants, hier. [short pause] [curious] Je note ?"),
             ("Tout va bien, il est tranquille.", "[warmly] Tout va bien, il est tranquille."),
             ("C'est noté.", "C'est noté."),
