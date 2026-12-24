@@ -9,3 +9,6 @@
 
 ## Déjà en place
 - Un compte GitHub existe et il est relié à Claude : ne jamais proposer d'en créer un.
+
+## Projets en tête
+- Lancer une société à deux, pour du e-commerce, en SAS.
