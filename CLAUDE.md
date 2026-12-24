@@ -1,0 +1,8 @@
+# Pour Claude
+
+## Réponses
+- Le moins de mots possible. Quand « oui » ou « non » et quelques mots suffisent, s'arrêter là : « Oui, je peux le faire. »
+- N'en dire plus que si c'est demandé, ou s'il y a un choix à faire, un risque ou un problème à signaler.
+
+## Déjà en place
+- Un compte GitHub existe et il est relié à Claude : ne jamais proposer d'en créer un.
